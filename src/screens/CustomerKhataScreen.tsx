@@ -67,9 +67,21 @@ export const CustomerKhataScreen: React.FC = () => {
       .sort((a, b) => b.timestamp - a.timestamp);
   }, [khataTransactions, selectedCustomer]);
 
-  // Filtered customer list
+  // Helper to get credit limit utilization and color priority tier (0 = Red, 1 = Orange, 2 = Green, 3 = No limit)
+  const getCustomerSortMetrics = (cust: KhataCustomer) => {
+    const creditLimit = cust.creditLimit || 0;
+    if (creditLimit <= 0) {
+      return { tier: 3, pct: 0, rawRatio: 0 };
+    }
+    const rawRatio = cust.currentBalance / creditLimit;
+    const pct = Math.min(100, Math.round(rawRatio * 100));
+    const tier = pct > 85 ? 0 : pct > 50 ? 1 : 2;
+    return { tier, pct, rawRatio };
+  };
+
+  // Filtered & sorted customer list (Red -> Orange -> Green)
   const filteredCustomers = useMemo(() => {
-    return khataCustomers.filter((c) => {
+    const filtered = khataCustomers.filter((c) => {
       // Filter by status
       if (filterStatus === 'PENDING' && c.currentBalance <= 0) return false;
       if (filterStatus === 'SETTLED' && c.currentBalance > 0) return false;
@@ -88,6 +100,15 @@ export const CustomerKhataScreen: React.FC = () => {
       }
 
       return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      const mA = getCustomerSortMetrics(a);
+      const mB = getCustomerSortMetrics(b);
+      if (mA.tier !== mB.tier) return mA.tier - mB.tier;
+      if (mB.pct !== mA.pct) return mB.pct - mA.pct;
+      if (mB.rawRatio !== mA.rawRatio) return mB.rawRatio - mA.rawRatio;
+      return b.currentBalance - a.currentBalance;
     });
   }, [khataCustomers, filterStatus, searchQuery]);
 
@@ -373,10 +394,7 @@ export const CustomerKhataScreen: React.FC = () => {
                 {filteredCustomers.map((cust) => {
                   const hasPending = cust.currentBalance > 0;
                   const creditLimit = cust.creditLimit || 0;
-                  const limitUtilization =
-                    creditLimit > 0
-                      ? Math.min(100, Math.round((cust.currentBalance / creditLimit) * 100))
-                      : 0;
+                  const { pct: limitUtilization } = getCustomerSortMetrics(cust);
 
                   return (
                     <div

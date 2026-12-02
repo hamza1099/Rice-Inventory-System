@@ -499,7 +499,7 @@ export const updateMemoDoc = async (
           const threshold = invData.minStockThreshold !== undefined ? invData.minStockThreshold : 20;
 
           await updateDoc(invRef, {
-            physicalStockKg: Math.round(newQty * 100) / 100,
+            physicalStockKg: Math.round(newQty * 1000) / 1000,
             bagsCount: newBags,
             lotStatus: newQty <= 0 ? 'Out of Stock' : newQty <= (threshold / 2) ? 'Critical Low' : newQty <= threshold ? 'Low Stock' : 'In Stock',
             updatedAt: new Date().toISOString()
@@ -531,7 +531,7 @@ export const updateMemoDoc = async (
           const prodData = prodSnap.data() as Product;
           const newAvail = Math.max(0, (prodData.availableKg ?? 0) - adj.weightDiff);
           const threshold = prodData.minStockThreshold !== undefined ? prodData.minStockThreshold : 20;
-          const roundedAvail = Math.round(newAvail * 100) / 100;
+          const roundedAvail = Math.round(newAvail * 1000) / 1000;
           const stockLabel = formatProductStockLabel(roundedAvail, prodData.unitLabel);
 
           await updateDoc(prodRef, {
@@ -680,6 +680,39 @@ export const deleteKhataTransactionDoc = async (
       status: newBalance <= 0 ? 'SETTLED' : 'ACTIVE',
       updatedAt: new Date().toISOString()
     });
+  }
+};
+
+export const updateKhataTransactionAndBalanceDoc = async (
+  txId: string,
+  customerId: string,
+  oldDebit: number,
+  newDebit: number,
+  updates: Partial<KhataTransaction>
+): Promise<void> => {
+  const txRef = doc(db, KHATA_TRANSACTIONS_COLLECTION, txId);
+  const amountDiff = newDebit - oldDebit;
+
+  await updateDoc(txRef, {
+    ...updates,
+    debit: newDebit
+  });
+
+  if (amountDiff !== 0) {
+    const custRef = doc(db, KHATA_CUSTOMERS_COLLECTION, customerId);
+    const custSnap = await getDoc(custRef);
+    if (custSnap.exists()) {
+      const cust = custSnap.data() as KhataCustomer;
+      const updatedTotalDebit = Math.max(0, (cust.totalDebit || 0) + amountDiff);
+      const updatedBalance = Math.max(0, (cust.currentBalance || 0) + amountDiff);
+
+      await updateDoc(custRef, {
+        totalDebit: updatedTotalDebit,
+        currentBalance: updatedBalance,
+        status: updatedBalance <= 0 ? 'SETTLED' : 'ACTIVE',
+        updatedAt: new Date().toISOString()
+      });
+    }
   }
 };
 

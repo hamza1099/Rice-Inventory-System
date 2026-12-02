@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePos } from '../context/PosContext';
 import { ProductCard } from '../components/pos/ProductCard';
@@ -6,14 +6,17 @@ import { CashMemoBill } from '../components/pos/CashMemoBill';
 import { WeightEntryModal } from '../components/pos/WeightEntryModal';
 import { ReceiptPrintModal } from '../components/pos/ReceiptPrintModal';
 import { CashDrawerOpeningModal } from '../components/pos/CashDrawerOpeningModal';
-import { Search, Filter, Banknote, AlertTriangle, PlayCircle, Plus, PackagePlus } from 'lucide-react';
+import { Search, Filter, Banknote, AlertTriangle, PlayCircle, Plus, PackagePlus, Check } from 'lucide-react';
 import { RouteName } from '../routes/RouteName';
 import { getCustomCategories } from '../utils/categories';
+
+type PosSortMode = 'most_used' | 'in_stock_only' | 'low_stock' | 'price_asc' | 'price_desc' | 'name_asc';
 
 export const PosCounterScreen: React.FC = () => {
   const navigate = useNavigate();
   const {
     products,
+    memos,
     cart,
     language,
     isDrawerOpen,
@@ -28,7 +31,20 @@ export const PosCounterScreen: React.FC = () => {
 
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [sortMode, setSortMode] = useState<PosSortMode>('most_used');
+  const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false);
+  const filterDropdownRef = useRef<HTMLDivElement | null>(null);
   const [mobileTab, setMobileTab] = useState<'catalog' | 'bill'>('catalog');
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target as Node)) {
+        setIsFilterOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const cartCount = cart.length;
   const cartTotal = cart.reduce((sum, item) => sum + item.subtotal, 0);
@@ -60,112 +76,210 @@ export const PosCounterScreen: React.FC = () => {
     { id: 'Other', en: 'Other', ur: 'دیگر' }
   ];
 
-  const filteredProducts = products.filter((p) => {
-    let matchesCat = true;
-    if (selectedCategory !== 'All') {
-      const catLower = (p.category || '').toLowerCase();
-      const selLower = selectedCategory.toLowerCase();
-      if (selectedCategory === 'Rice') {
-        matchesCat = catLower.includes('rice') || catLower.includes('چاول') || catLower.includes('basmati') || catLower.includes('kainat') || catLower.includes('sella');
-      } else if (selectedCategory === 'Pulses') {
-        matchesCat = catLower.includes('pulse') || catLower.includes('daal') || catLower.includes('دال');
-      } else if (selectedCategory === 'Spices') {
-        matchesCat = catLower.includes('spice') || catLower.includes('کھلا مصالحہ');
-      } else if (selectedCategory === 'Dry Fruit') {
-        matchesCat =
-          catLower.includes('dry') ||
-          catLower.includes('fruit') ||
-          catLower.includes('میوہ') ||
-          catLower.includes('بادام') ||
-          p.name.toLowerCase().includes('dry fruit') ||
-          p.name.toLowerCase().includes('badam') ||
-          p.name.toLowerCase().includes('almond') ||
-          p.name.toLowerCase().includes('pista') ||
-          p.name.toLowerCase().includes('kaju') ||
-          p.name.toLowerCase().includes('cashew') ||
-          p.name.toLowerCase().includes('kishmish') ||
-          p.name.toLowerCase().includes('akhrot') ||
-          p.name.toLowerCase().includes('walnut') ||
-          p.name.toLowerCase().includes('anjeer') ||
-          p.name.toLowerCase().includes('khajoor') ||
-          Boolean(p.urduName && (
-            p.urduName.includes('بادام') ||
-            p.urduName.includes('پستہ') ||
-            p.urduName.includes('کاجو') ||
-            p.urduName.includes('اخروٹ') ||
-            p.urduName.includes('کشمش') ||
-            p.urduName.includes('انجیر') ||
-            p.urduName.includes('کھجور') ||
-            p.urduName.includes('میوہ')
-          ));
-      } else if (selectedCategory === 'Shan') {
-        matchesCat =
-          catLower.includes('shan') ||
-          (p.brand && p.brand.toLowerCase().includes('shan')) ||
-          p.name.toLowerCase().includes('shan') ||
-          (p.urduName && p.urduName.includes('شان'));
-      } else if (selectedCategory === 'National') {
-        matchesCat =
-          catLower.includes('national') ||
-          (p.brand && p.brand.toLowerCase().includes('national')) ||
-          p.name.toLowerCase().includes('national') ||
-          (p.urduName && p.urduName.includes('نیشنل'));
-      } else if (selectedCategory === 'Oil & Ghee') {
-        matchesCat = catLower.includes('oil') || catLower.includes('ghee') || catLower.includes('تیل') || catLower.includes('گھی');
-      } else if (selectedCategory === 'Atta') {
-        matchesCat =
-          catLower.includes('atta') ||
-          catLower.includes('آٹا') ||
-          catLower.includes('flour') ||
-          p.name.toLowerCase().includes('atta') ||
-          p.name.toLowerCase().includes('flour') ||
-          (p.urduName && p.urduName.includes('آٹا'));
-      } else if (selectedCategory === 'Sugar') {
-        matchesCat =
-          catLower.includes('sugar') ||
-          catLower.includes('چینی') ||
-          catLower.includes('shakar') ||
-          catLower.includes('شکر') ||
-          p.name.toLowerCase().includes('sugar') ||
-          p.name.toLowerCase().includes('cheeni') ||
-          p.name.toLowerCase().includes('shakar') ||
-          (p.urduName && (p.urduName.includes('چینی') || p.urduName.includes('شکر')));
-      } else if (selectedCategory === 'Other') {
-        matchesCat =
-          catLower.includes('other') ||
-          catLower.includes('دیگر') ||
-          (!catLower.includes('rice') &&
-            !catLower.includes('چاول') &&
-            !catLower.includes('pulse') &&
-            !catLower.includes('daal') &&
-            !catLower.includes('دال') &&
-            !catLower.includes('spice') &&
-            !catLower.includes('shan') &&
-            !catLower.includes('national') &&
-            !catLower.includes('oil') &&
-            !catLower.includes('ghee') &&
-            !catLower.includes('atta') &&
-            !catLower.includes('sugar') &&
-            !catLower.includes('dry') &&
-            !catLower.includes('میوہ'));
-      } else {
-        matchesCat = catLower.includes(selLower) || selLower.includes(catLower);
+  // Compute how frequently each product appears across all recorded memos (plus recency tie-breaker)
+  const salesFrequencyMap = useMemo(() => {
+    const byId = new Map<string, { count: number; latestIndex: number }>();
+    const byName = new Map<string, { count: number; latestIndex: number }>();
+
+    memos.forEach((memo, memoIdx) => {
+      const seenKeysInMemo = new Set<string>();
+      for (const item of memo.items || []) {
+        const prodId = item.product?.id;
+        const prodName = item.product?.name?.trim().toLowerCase();
+
+        if (prodId && !seenKeysInMemo.has(`id:${prodId}`)) {
+          seenKeysInMemo.add(`id:${prodId}`);
+          const prev = byId.get(prodId);
+          if (prev) {
+            prev.count += 1;
+            if (memoIdx < prev.latestIndex) prev.latestIndex = memoIdx;
+          } else {
+            byId.set(prodId, { count: 1, latestIndex: memoIdx });
+          }
+        }
+
+        if (prodName && !seenKeysInMemo.has(`name:${prodName}`)) {
+          seenKeysInMemo.add(`name:${prodName}`);
+          const prev = byName.get(prodName);
+          if (prev) {
+            prev.count += 1;
+            if (memoIdx < prev.latestIndex) prev.latestIndex = memoIdx;
+          } else {
+            byName.set(prodName, { count: 1, latestIndex: memoIdx });
+          }
+        }
       }
-    }
+    });
 
-    const q = searchQuery.toLowerCase().trim();
-    const matchesSearch =
-      !q ||
-      p.name.toLowerCase().includes(q) ||
-      p.urduName.includes(q) ||
-      p.shortcut.toLowerCase().includes(q) ||
-      p.badgeLabel.toLowerCase().includes(q) ||
-      (p.brand && p.brand.toLowerCase().includes(q)) ||
-      p.binLocation.toLowerCase().includes(q) ||
-      p.category.toLowerCase().includes(q);
+    return { byId, byName };
+  }, [memos]);
 
-    return matchesCat && matchesSearch;
-  });
+  const filteredProducts = useMemo(() => {
+    const filtered = products.filter((p) => {
+      let matchesCat = true;
+      if (selectedCategory !== 'All') {
+        const catLower = (p.category || '').toLowerCase();
+        const selLower = selectedCategory.toLowerCase();
+        if (selectedCategory === 'Rice') {
+          matchesCat = catLower.includes('rice') || catLower.includes('چاول') || catLower.includes('basmati') || catLower.includes('kainat') || catLower.includes('sella');
+        } else if (selectedCategory === 'Pulses') {
+          matchesCat = catLower.includes('pulse') || catLower.includes('daal') || catLower.includes('دال');
+        } else if (selectedCategory === 'Spices') {
+          matchesCat = catLower.includes('spice') || catLower.includes('کھلا مصالحہ');
+        } else if (selectedCategory === 'Dry Fruit') {
+          matchesCat =
+            catLower.includes('dry') ||
+            catLower.includes('fruit') ||
+            catLower.includes('میوہ') ||
+            catLower.includes('بادام') ||
+            p.name.toLowerCase().includes('dry fruit') ||
+            p.name.toLowerCase().includes('badam') ||
+            p.name.toLowerCase().includes('almond') ||
+            p.name.toLowerCase().includes('pista') ||
+            p.name.toLowerCase().includes('kaju') ||
+            p.name.toLowerCase().includes('cashew') ||
+            p.name.toLowerCase().includes('kishmish') ||
+            p.name.toLowerCase().includes('akhrot') ||
+            p.name.toLowerCase().includes('walnut') ||
+            p.name.toLowerCase().includes('anjeer') ||
+            p.name.toLowerCase().includes('khajoor') ||
+            Boolean(p.urduName && (
+              p.urduName.includes('بادام') ||
+              p.urduName.includes('پستہ') ||
+              p.urduName.includes('کاجو') ||
+              p.urduName.includes('اخروٹ') ||
+              p.urduName.includes('کشمش') ||
+              p.urduName.includes('انجیر') ||
+              p.urduName.includes('کھجور') ||
+              p.urduName.includes('میوہ')
+            ));
+        } else if (selectedCategory === 'Shan') {
+          matchesCat =
+            catLower.includes('shan') ||
+            (p.brand && p.brand.toLowerCase().includes('shan')) ||
+            p.name.toLowerCase().includes('shan') ||
+            (p.urduName && p.urduName.includes('شان'));
+        } else if (selectedCategory === 'National') {
+          matchesCat =
+            catLower.includes('national') ||
+            (p.brand && p.brand.toLowerCase().includes('national')) ||
+            p.name.toLowerCase().includes('national') ||
+            (p.urduName && p.urduName.includes('نیشنل'));
+        } else if (selectedCategory === 'Oil & Ghee') {
+          matchesCat = catLower.includes('oil') || catLower.includes('ghee') || catLower.includes('تیل') || catLower.includes('گھی');
+        } else if (selectedCategory === 'Atta') {
+          matchesCat =
+            catLower.includes('atta') ||
+            catLower.includes('آٹا') ||
+            catLower.includes('flour') ||
+            p.name.toLowerCase().includes('atta') ||
+            p.name.toLowerCase().includes('flour') ||
+            (p.urduName && p.urduName.includes('آٹا'));
+        } else if (selectedCategory === 'Sugar') {
+          matchesCat =
+            catLower.includes('sugar') ||
+            catLower.includes('چینی') ||
+            catLower.includes('shakar') ||
+            catLower.includes('شکر') ||
+            p.name.toLowerCase().includes('sugar') ||
+            p.name.toLowerCase().includes('cheeni') ||
+            p.name.toLowerCase().includes('shakar') ||
+            (p.urduName && (p.urduName.includes('چینی') || p.urduName.includes('شکر')));
+        } else if (selectedCategory === 'Other') {
+          matchesCat =
+            catLower.includes('other') ||
+            catLower.includes('دیگر') ||
+            (!catLower.includes('rice') &&
+              !catLower.includes('چاول') &&
+              !catLower.includes('pulse') &&
+              !catLower.includes('daal') &&
+              !catLower.includes('دال') &&
+              !catLower.includes('spice') &&
+              !catLower.includes('shan') &&
+              !catLower.includes('national') &&
+              !catLower.includes('oil') &&
+              !catLower.includes('ghee') &&
+              !catLower.includes('atta') &&
+              !catLower.includes('sugar') &&
+              !catLower.includes('dry') &&
+              !catLower.includes('میوہ'));
+        } else {
+          matchesCat = catLower.includes(selLower) || selLower.includes(catLower);
+        }
+      }
+
+      const q = searchQuery.toLowerCase().trim();
+      const matchesSearch =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.urduName.includes(q) ||
+        p.shortcut.toLowerCase().includes(q) ||
+        p.badgeLabel.toLowerCase().includes(q) ||
+        (p.brand && p.brand.toLowerCase().includes(q)) ||
+        p.binLocation.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q);
+
+      if (!matchesCat || !matchesSearch) return false;
+
+      if (sortMode === 'in_stock_only') {
+        return (p.availableKg ?? 0) > 0;
+      }
+      if (sortMode === 'low_stock') {
+        const threshold = p.minStockThreshold !== undefined ? p.minStockThreshold : 20;
+        return (p.availableKg ?? 0) > 0 && (p.availableKg ?? 0) <= threshold;
+      }
+
+      return true;
+    });
+
+    const getUsageStat = (p: (typeof products)[number]) => {
+      const idStat = salesFrequencyMap.byId.get(p.id);
+      const nameStat = p.name ? salesFrequencyMap.byName.get(p.name.trim().toLowerCase()) : undefined;
+      if (idStat && nameStat) {
+        return {
+          count: Math.max(idStat.count, nameStat.count),
+          latestIndex: Math.min(idStat.latestIndex, nameStat.latestIndex)
+        };
+      }
+      return idStat || nameStat || { count: 0, latestIndex: Number.MAX_SAFE_INTEGER };
+    };
+
+    return [...filtered].sort((a, b) => {
+      // Always place In-Stock items at the top and Out-of-Stock (0 KG) at the bottom
+      const aInStock = (a.availableKg ?? 0) > 0 ? 1 : 0;
+      const bInStock = (b.availableKg ?? 0) > 0 ? 1 : 0;
+      if (aInStock !== bInStock) return bInStock - aInStock;
+
+      if (sortMode === 'low_stock') {
+        return (a.availableKg ?? 0) - (b.availableKg ?? 0);
+      }
+      if (sortMode === 'price_asc') {
+        return a.ratePerKg - b.ratePerKg;
+      }
+      if (sortMode === 'price_desc') {
+        return b.ratePerKg - a.ratePerKg;
+      }
+      if (sortMode === 'name_asc') {
+        return a.name.localeCompare(b.name);
+      }
+
+      // Default ('most_used' & 'in_stock_only'): most frequently sold items first, then most recent
+      const statA = getUsageStat(a);
+      const statB = getUsageStat(b);
+      if (statB.count !== statA.count) return statB.count - statA.count;
+      if (statA.latestIndex !== statB.latestIndex) return statA.latestIndex - statB.latestIndex;
+      return a.name.localeCompare(b.name);
+    });
+  }, [products, selectedCategory, searchQuery, sortMode, salesFrequencyMap]);
+
+  const filterOptions: { id: PosSortMode; en: string; ur: string }[] = [
+    { id: 'most_used', en: 'Most Used (In Stock First)', ur: 'سب سے زیادہ بکنے والی (سٹاک کے ساتھ)' },
+    { id: 'in_stock_only', en: 'In Stock Only (Most Used)', ur: 'صرف دستیاب سٹاک' },
+    { id: 'low_stock', en: 'Low Stock Alert', ur: 'کم سٹاک والی اشیاء' },
+    { id: 'price_asc', en: 'Price: Low to High', ur: 'کم قیمت سے زیادہ' },
+    { id: 'price_desc', en: 'Price: High to Low', ur: 'زیادہ قیمت سے کم' },
+    { id: 'name_asc', en: 'Name: A–Z', ur: 'نام کے لحاظ سے (A-Z)' }
+  ];
 
   return (
     <div className="h-full flex flex-col space-y-2 overflow-hidden">
@@ -227,10 +341,46 @@ export const PosCounterScreen: React.FC = () => {
                 />
                 <Search className="w-4 h-4 text-emerald-700 absolute left-3 top-2.5 pointer-events-none group-focus-within:text-emerald-800 group-focus-within:scale-110 transition-all" />
               </div>
-              <button className="flex items-center space-x-1.5 px-3.5 py-2 bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-900 font-bold rounded-lg border border-slate-300 hover:border-emerald-300 text-xs transition-all shadow-2xs cursor-pointer">
-                <Filter className="w-3.5 h-3.5 text-emerald-700" />
-                <span>{language === 'ur' ? 'فلٹر' : 'Filter'}</span>
-              </button>
+              <div className="relative" ref={filterDropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsFilterOpen((prev) => !prev)}
+                  className={`flex items-center space-x-1.5 px-3.5 py-2 font-bold rounded-lg border text-xs transition-all shadow-2xs cursor-pointer ${
+                    sortMode !== 'most_used'
+                      ? 'bg-emerald-50 text-emerald-900 border-emerald-400'
+                      : 'bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-900 border-slate-300 hover:border-emerald-300'
+                  }`}
+                >
+                  <Filter className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>{language === 'ur' ? 'فلٹر' : 'Filter'}</span>
+                </button>
+
+                {isFilterOpen && (
+                  <div className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-xl z-40 py-1.5 overflow-hidden">
+                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100">
+                      {language === 'ur' ? 'ترتیب اور فلٹر' : 'Sort & Stock Filter'}
+                    </div>
+                    {filterOptions.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setSortMode(opt.id);
+                          setIsFilterOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                          sortMode === opt.id
+                            ? 'bg-emerald-50 text-emerald-900 font-bold'
+                            : 'text-slate-700 hover:bg-slate-50 font-medium'
+                        }`}
+                      >
+                        <span>{opt[language]}</span>
+                        {sortMode === opt.id && <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               {/* Cash Drawer Opening Button */}
               <button

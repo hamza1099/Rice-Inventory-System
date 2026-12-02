@@ -43,6 +43,7 @@ import {
   deleteKhataCustomerDoc,
   addKhataTransactionDoc,
   deleteKhataTransactionDoc,
+  updateKhataTransactionAndBalanceDoc,
   addSupplierDoc,
   updateSupplierDoc,
   deleteSupplierDoc,
@@ -1682,28 +1683,43 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const oldMemo = memos.find((m) => m.id === updatedMemo.id);
     if (!oldMemo) return;
 
-    // Calculate stock adjustments: weightDiff = newWeight - oldWeight
-    const stockAdjustments: { productId: string; productName?: string; weightDiff: number }[] = [];
+    // Calculate net weight differences per product (weightDiff = newWeight - oldWeight; negative = returned to stock)
+    const diffByKey = new Map<string, { productId: string; productName?: string; weightDiff: number }>();
+
+    const getProductKey = (item: CartItem) =>
+      item.product?.id || `name:${(item.product?.name || '').trim().toLowerCase()}`;
 
     for (const oldItem of oldMemo.items) {
-      const newItem = updatedMemo.items.find(
-        (it) => it.id === oldItem.id || it.product.id === oldItem.product.id || (it.product.name && oldItem.product.name && it.product.name.trim().toLowerCase() === oldItem.product.name.trim().toLowerCase())
-      );
-      const newWeight = newItem ? newItem.netWeight : 0;
-      const diff = newWeight - oldItem.netWeight;
-      if (diff !== 0) {
-        stockAdjustments.push({ productId: oldItem.product.id, productName: oldItem.product.name, weightDiff: diff });
+      const key = getProductKey(oldItem);
+      const existing = diffByKey.get(key);
+      if (existing) {
+        existing.weightDiff -= oldItem.netWeight;
+      } else {
+        diffByKey.set(key, {
+          productId: oldItem.product.id,
+          productName: oldItem.product.name,
+          weightDiff: -oldItem.netWeight
+        });
       }
     }
 
     for (const newItem of updatedMemo.items) {
-      const existedInOld = oldMemo.items.some(
-        (it) => it.id === newItem.id || it.product.id === newItem.product.id || (it.product.name && newItem.product.name && it.product.name.trim().toLowerCase() === newItem.product.name.trim().toLowerCase())
-      );
-      if (!existedInOld) {
-        stockAdjustments.push({ productId: newItem.product.id, productName: newItem.product.name, weightDiff: newItem.netWeight });
+      const key = getProductKey(newItem);
+      const existing = diffByKey.get(key);
+      if (existing) {
+        existing.weightDiff += newItem.netWeight;
+      } else {
+        diffByKey.set(key, {
+          productId: newItem.product.id,
+          productName: newItem.product.name,
+          weightDiff: newItem.netWeight
+        });
       }
     }
+
+    const stockAdjustments = Array.from(diffByKey.values()).filter(
+      (adj) => Math.abs(adj.weightDiff) > 0.0001
+    );
 
     // 1. Update local memos state
     setMemos((prev) => {
@@ -1717,15 +1733,20 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveReceipt(updatedMemo);
     }
 
-    // 2. Adjust local inventory & products
+    // 2. Adjust local inventory & products (returns/reductions restore stock; increases deduct stock)
     if (stockAdjustments.length > 0) {
       setInventory((prev) => {
         const updated = prev.map((invItem) => {
-          const adj = stockAdjustments.find(
-            (a) => a.productId === invItem.id || (a.productName && invItem.varietyName && a.productName.trim().toLowerCase() === invItem.varietyName.trim().toLowerCase())
-          );
-          if (adj) {
-            const newQty = Math.max(0, invItem.physicalStockKg - adj.weightDiff);
+          const totalDiff = stockAdjustments
+            .filter(
+              (a) =>
+                a.productId === invItem.id ||
+                (a.productName && invItem.varietyName && a.productName.trim().toLowerCase() === invItem.varietyName.trim().toLowerCase())
+            )
+            .reduce((sum, a) => sum + a.weightDiff, 0);
+
+          if (Math.abs(totalDiff) > 0.0001) {
+            const newQty = Math.max(0, invItem.physicalStockKg - totalDiff);
             const packWeight = invItem.unitsPerPack && invItem.unitsPerPack > 0 ? invItem.unitsPerPack : 25;
             const isLoose = invItem.packagingStandard?.includes('Loose') || invItem.packagingStandard?.includes('Minor') || invItem.packagingStandard === 'loose_minor';
             const newBags = isLoose ? 0 : Math.floor(newQty / packWeight);
@@ -1733,7 +1754,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const computedStatus: InventoryItem['lotStatus'] = newQty <= 0 ? 'Out of Stock' : newQty <= (threshold / 2) ? 'Critical Low' : newQty <= threshold ? 'Low Stock' : 'In Stock';
             return {
               ...invItem,
-              physicalStockKg: Math.round(newQty * 100) / 100,
+              physicalStockKg: Math.round(newQty * 1000) / 1000,
               bagsCount: newBags,
               lotStatus: computedStatus
             };
@@ -1748,15 +1769,20 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       setProducts((prev) => {
         const updated = prev.map((prod) => {
-          const adj = stockAdjustments.find(
-            (a) => a.productId === prod.id || (a.productName && prod.name && a.productName.trim().toLowerCase() === prod.name.trim().toLowerCase())
-          );
-          if (adj) {
-            const newAvail = Math.max(0, (prod.availableKg || 0) - adj.weightDiff);
+          const totalDiff = stockAdjustments
+            .filter(
+              (a) =>
+                a.productId === prod.id ||
+                (a.productName && prod.name && a.productName.trim().toLowerCase() === prod.name.trim().toLowerCase())
+            )
+            .reduce((sum, a) => sum + a.weightDiff, 0);
+
+          if (Math.abs(totalDiff) > 0.0001) {
+            const newAvail = Math.max(0, (prod.availableKg || 0) - totalDiff);
             const threshold = prod.minStockThreshold !== undefined ? prod.minStockThreshold : 20;
             const isPcs = prod.unitLabel?.includes('pc') || prod.unitLabel?.includes('piece') || prod.unitLabel?.includes('pkt') || prod.unitLabel?.includes('can') || prod.unitLabel?.includes('tin');
             const isLiter = prod.unitLabel?.includes('liter') || prod.unitLabel?.includes('L');
-            const roundedAvail = Math.round(newAvail * 100) / 100;
+            const roundedAvail = Math.round(newAvail * 1000) / 1000;
             const stockLabel = isPcs
               ? `${Math.round(roundedAvail)} Pcs`
               : isLiter
@@ -1778,7 +1804,108 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
-    // 3. Persist to Firestore
+    // 3. Synchronize Customer Khata ledger & balance if this memo had a Khata customer entry
+    if (oldMemo.paymentMode === 'KHATA / CREDIT' && oldMemo.khataCustomerId) {
+      const custId = oldMemo.khataCustomerId;
+      const relatedTx = khataTransactions.find(
+        (t) =>
+          t.customerId === custId &&
+          t.type === 'PURCHASE' &&
+          (t.description.includes(oldMemo.memoNo) || t.notes?.includes(oldMemo.memoNo))
+      );
+
+      if (updatedMemo.paymentMode !== 'KHATA / CREDIT') {
+        // Switched away from Khata to Cash/Raast -> reverse Khata entry
+        const cust = khataCustomers.find((c) => c.id === custId);
+        if (cust) {
+          const reversedBalance = Math.max(0, cust.currentBalance - oldMemo.netAmount);
+          setKhataCustomers((prev) =>
+            prev.map((c) =>
+              c.id === custId
+                ? {
+                    ...c,
+                    totalDebit: Math.max(0, c.totalDebit - oldMemo.netAmount),
+                    currentBalance: reversedBalance,
+                    status: reversedBalance > 0 ? 'ACTIVE' : 'SETTLED'
+                  }
+                : c
+            )
+          );
+        }
+        if (relatedTx) {
+          deleteKhataTransaction(relatedTx.id);
+        }
+      } else if (relatedTx) {
+        const oldDebit = relatedTx.debit || 0;
+        const newDebit = updatedMemo.netAmount;
+        const amountDiff = newDebit - oldDebit;
+        const newBalanceAfter = Math.max(0, (relatedTx.balanceAfter || 0) + amountDiff);
+
+        const updatedKhataItems: KhataItemEntry[] = updatedMemo.items.map((c) => ({
+          productName: c.product.name,
+          urduName: c.product.urduName,
+          quantity: c.netWeight,
+          unit: c.mode === 'packet' ? 'packet' : 'kg',
+          rate: c.ratePerKg,
+          subtotal: c.subtotal
+        }));
+
+        const itemSummary = updatedMemo.items
+          .map(
+            (c) =>
+              `${c.product.urduName || c.product.name} (${c.netWeight < 1 ? c.netWeight.toFixed(3) : c.netWeight.toFixed(2)} ${c.mode === 'packet' ? 'pkt' : 'kg'})`
+          )
+          .join(', ');
+
+        const updatedDesc =
+          language === 'ur'
+            ? `کیش میمو ${updatedMemo.memoNo} (کاؤنٹر بل - ترمیم شدہ) - ${itemSummary}`
+            : `Cash Memo ${updatedMemo.memoNo} (POS Counter Bill - Updated) - ${itemSummary}`;
+
+        const updatedNotes = `POS Counter Memo ${updatedMemo.memoNo}. Spot Discount: PKR ${updatedMemo.discount}`;
+
+        setKhataTransactions((prev) =>
+          prev.map((t) =>
+            t.id === relatedTx.id
+              ? {
+                  ...t,
+                  debit: newDebit,
+                  items: updatedKhataItems,
+                  description: updatedDesc,
+                  balanceAfter: newBalanceAfter,
+                  notes: updatedNotes
+                }
+              : t
+          )
+        );
+
+        if (amountDiff !== 0) {
+          setKhataCustomers((prev) =>
+            prev.map((c) => {
+              if (c.id === custId) {
+                const updatedBal = Math.max(0, c.currentBalance + amountDiff);
+                return {
+                  ...c,
+                  totalDebit: Math.max(0, c.totalDebit + amountDiff),
+                  currentBalance: updatedBal,
+                  status: updatedBal > 0 ? 'ACTIVE' : 'SETTLED'
+                };
+              }
+              return c;
+            })
+          );
+        }
+
+        updateKhataTransactionAndBalanceDoc(relatedTx.id, custId, oldDebit, newDebit, {
+          items: updatedKhataItems,
+          description: updatedDesc,
+          balanceAfter: newBalanceAfter,
+          notes: updatedNotes
+        }).catch(console.error);
+      }
+    }
+
+    // 4. Persist memo & stock adjustments to Firestore
     await updateMemoDoc(updatedMemo, stockAdjustments);
   };
 

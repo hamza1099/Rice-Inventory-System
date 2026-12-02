@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Save, ShoppingCart, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { X, Save, ShoppingCart, RefreshCw, AlertCircle, Trash2, RotateCcw } from 'lucide-react';
 import type { MemoRecord, CartItem, PaymentMode } from '../../types';
 import { usePos } from '../../context/PosContext';
 import { useNavigate } from 'react-router-dom';
@@ -13,7 +13,7 @@ interface EditMemoModalProps {
 }
 
 export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onClose }) => {
-  const { updateMemo, reloadMemoToCart, language } = usePos();
+  const { updateMemo, deleteMemo, reloadMemoToCart, language } = usePos();
   const navigate = useNavigate();
   const isUr = language === 'ur';
 
@@ -22,6 +22,7 @@ export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onCl
   const [discount, setDiscount] = useState<number>(0);
   const [memoDate, setMemoDate] = useState<string>('');
   const [items, setItems] = useState<CartItem[]>([]);
+  const [removedItems, setRemovedItems] = useState<CartItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   const todayStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -33,6 +34,7 @@ export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onCl
       setDiscount(memo.discount || 0);
       setMemoDate(memo.dateStr || todayStr);
       setItems(JSON.parse(JSON.stringify(memo.items || [])));
+      setRemovedItems([]);
     }
   }, [memo]);
 
@@ -55,7 +57,7 @@ export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onCl
       const copy = [...prev];
       const target = copy[index];
       if (!target) return prev;
-      const validWeight = Math.max(0.01, newWeight);
+      const validWeight = Math.max(0.001, newWeight);
       copy[index] = {
         ...target,
         netWeight: validWeight,
@@ -81,20 +83,46 @@ export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onCl
     });
   };
 
+  const handleRemoveItem = (index: number) => {
+    const target = items[index];
+    if (!target) return;
+    setItems((prev) => prev.filter((_, i) => i !== index));
+    setRemovedItems((prev) => [...prev, target]);
+  };
+
+  const handleRestoreRemovedItem = (removedIdx: number) => {
+    const target = removedItems[removedIdx];
+    if (!target) return;
+    setRemovedItems((prev) => prev.filter((_, i) => i !== removedIdx));
+    setItems((prev) => [...prev, target]);
+  };
+
   const grossTotal = items.reduce((sum, item) => sum + item.subtotal, 0);
-  const netTotal = Math.max(0, grossTotal - discount);
+  const safeDiscount = Math.min(discount, grossTotal);
+  const netTotal = Math.max(0, grossTotal - safeDiscount);
   const totalWeight = items.reduce((sum, item) => sum + item.netWeight, 0);
+  const amountDiff = netTotal - memo.netAmount;
 
   const handleSave = async () => {
-    if (items.length === 0) return;
     setIsSubmitting(true);
     try {
+      if (items.length === 0) {
+        await deleteMemo(memo.id);
+        notifySuccess(
+          isUr
+            ? `میمو ${memo.memoNo} کے تمام آئٹمز واپس لے لیے گئے اور سٹاک بحال ہو گیا۔`
+            : `All items returned. Memo ${memo.memoNo} deleted and stock restored.`
+        );
+        onClose();
+        return;
+      }
+
       const updatedRecord: MemoRecord = {
         ...memo,
         customerName: customerName.trim() || 'Counter Retail Buyer',
         dateStr: memoDate.trim() || memo.dateStr,
         paymentMode,
-        discount,
+        discount: safeDiscount,
         grossAmount: grossTotal,
         netAmount: netTotal,
         items,
@@ -105,8 +133,8 @@ export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onCl
       await updateMemo(updatedRecord);
       notifySuccess(
         isUr
-          ? `میمو ${memo.memoNo} کامیابی سے تبدیل ہو گیا اور سٹاک ایڈجسٹ ہو گیا۔`
-          : `Memo ${memo.memoNo} updated and stock adjusted successfully.`
+          ? `میمو ${memo.memoNo} کامیابی سے اپڈیٹ ہو گیا؛ سٹاک، گلہ اور کھاتہ خودکار درست ہو گئے۔`
+          : `Memo ${memo.memoNo} updated! Stock, cash drawer, and ledger synchronized.`
       );
       onClose();
     } catch (err) {
@@ -141,7 +169,7 @@ export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onCl
         if (e.target === e.currentTarget && !isSubmitting) onClose();
       }}
     >
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden text-xs flex flex-col max-h-[90vh]">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full overflow-hidden text-xs flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between shrink-0">
           <div className="flex items-center space-x-2">
@@ -252,51 +280,114 @@ export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onCl
           {/* Items Table */}
           <div>
             <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
-              {isUr ? 'میمو آئٹمز (وزن اور ریٹ تبدیل کریں):' : 'Memo Items (Adjust Weight & Rate):'}
+              {isUr
+                ? 'میمو آئٹمز (وزن، ریٹ تبدیل کریں یا آئٹم واپس/ڈیلیٹ کریں):'
+                : 'Memo Items (Adjust Weight/Rate or Delete to Return Stock):'}
             </label>
             <div className="border border-slate-200 rounded-lg overflow-hidden divide-y divide-slate-100">
-              <div className="bg-slate-100/90 text-slate-600 font-bold text-[10px] uppercase grid grid-cols-12 py-2 px-3">
-                <span className="col-span-5">{isUr ? 'جنس / ورائٹی' : 'Item / Variety'}</span>
-                <span className="col-span-3 text-right">{isUr ? 'خالص وزن (KG)' : 'Net Weight (KG)'}</span>
+              <div className="bg-slate-100/90 text-slate-600 font-bold text-[10px] uppercase grid grid-cols-12 py-2 px-3 items-center">
+                <span className="col-span-4">{isUr ? 'جنس / ورائٹی' : 'Item / Variety'}</span>
+                <span className="col-span-3 text-right">{isUr ? 'خالص وزن' : 'Net Weight'}</span>
                 <span className="col-span-2 text-right">{isUr ? 'ریٹ' : 'Rate'}</span>
                 <span className="col-span-2 text-right">{isUr ? 'رقم' : 'Total'}</span>
+                <span className="col-span-1 text-center">{isUr ? 'واپس' : 'Del'}</span>
               </div>
-              {items.map((item, idx) => (
-                <div key={item.id || idx} className="grid grid-cols-12 py-2.5 px-3 items-center gap-2 hover:bg-slate-50">
-                  <div className="col-span-5">
-                    <span className="font-bold text-slate-800 block truncate">{item.product.name}</span>
-                    {item.product.urduName && (
-                      <span className="text-[10px] text-slate-500 font-urdu block truncate">
-                        {item.product.urduName}
-                      </span>
-                    )}
-                  </div>
-                  <div className="col-span-3 flex justify-end">
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.001"
-                      value={item.netWeight}
-                      onChange={(e) => handleWeightChange(idx, parseFloat(e.target.value) || 0)}
-                      className="w-20 text-right font-mono font-bold px-2 py-1 border border-slate-300 rounded focus:ring-1 focus:ring-emerald-500"
-                    />
-                  </div>
-                  <div className="col-span-2 flex justify-end">
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={item.ratePerKg}
-                      onChange={(e) => handleRateChange(idx, parseFloat(e.target.value) || 0)}
-                      className="w-16 text-right font-mono font-bold px-2 py-1 border border-slate-300 rounded focus:ring-1 focus:ring-emerald-500"
-                    />
-                  </div>
-                  <div className="col-span-2 text-right font-mono font-extrabold text-slate-900">
-                    PKR {item.subtotal.toLocaleString()}
-                  </div>
+              {items.length === 0 ? (
+                <div className="p-4 bg-rose-50/70 text-rose-800 text-center space-y-1">
+                  <p className="font-bold text-xs">
+                    {isUr
+                      ? 'اس بل کے تمام آئٹمز ہٹا دیے گئے ہیں!'
+                      : 'All items removed from this memo!'}
+                  </p>
+                  <p className="text-[11px] text-rose-700">
+                    {isUr
+                      ? 'محفوظ کرنے پر یہ میمو مکمل منسوخ ہو جائے گا اور سارا مال سٹاک میں واپس آ جائے گا۔'
+                      : 'Saving will delete this memo, return all stock to inventory, and reverse cash/Khata totals.'}
+                  </p>
                 </div>
-              ))}
+              ) : (
+                items.map((item, idx) => (
+                  <div key={item.id || `${item.product.id}-${idx}`} className="grid grid-cols-12 py-2.5 px-3 items-center gap-1.5 hover:bg-slate-50">
+                    <div className="col-span-4 min-w-0">
+                      <span className="font-bold text-slate-800 block truncate">{item.product.name}</span>
+                      {item.product.urduName && (
+                        <span className="text-[10px] text-slate-500 font-urdu block truncate">
+                          {item.product.urduName}
+                        </span>
+                      )}
+                    </div>
+                    <div className="col-span-3 flex justify-end">
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.001"
+                        value={item.netWeight}
+                        onChange={(e) => handleWeightChange(idx, parseFloat(e.target.value) || 0)}
+                        className="w-20 text-right font-mono font-bold px-2 py-1 border border-slate-300 rounded focus:ring-1 focus:ring-emerald-500"
+                      />
+                    </div>
+                    <div className="col-span-2 flex justify-end">
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={item.ratePerKg}
+                        onChange={(e) => handleRateChange(idx, parseFloat(e.target.value) || 0)}
+                        className="w-16 text-right font-mono font-bold px-2 py-1 border border-slate-300 rounded focus:ring-1 focus:ring-emerald-500"
+                      />
+                    </div>
+                    <div className="col-span-2 text-right font-mono font-extrabold text-slate-900">
+                      PKR {item.subtotal.toLocaleString()}
+                    </div>
+                    <div className="col-span-1 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveItem(idx)}
+                        title={isUr ? 'آئٹم بل سے ہٹائیں (سٹاک میں واپس آئے گا)' : 'Delete / return item to stock'}
+                        className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
+
+            {/* Removed / Returned Items Preview with Undo */}
+            {removedItems.length > 0 && (
+              <div className="mt-2.5 bg-amber-50 border border-amber-200 rounded-lg p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-bold text-amber-900">
+                  <span>
+                    {isUr
+                      ? `واپس کیے جانے والے آئٹمز (${removedItems.length}) — محفوظ کرنے پر سٹاک میں شامل ہوں گے:`
+                      : `Items Marked for Return (${removedItems.length}) — will return to stock on Save:`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {removedItems.map((rItem, rIdx) => (
+                    <span
+                      key={`${rItem.id || rItem.product.id}-removed-${rIdx}`}
+                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-white border border-amber-300 text-[10.5px] font-semibold text-slate-800 shadow-2xs"
+                    >
+                      <span className="line-through text-rose-600">{rItem.product.name}</span>
+                      <span className="font-mono text-slate-600">
+                        ({rItem.netWeight} {rItem.mode === 'packet' ? 'pkt' : 'kg'} • PKR {rItem.subtotal.toLocaleString()})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreRemovedItem(rIdx)}
+                        className="inline-flex items-center gap-0.5 text-emerald-700 hover:text-emerald-900 font-bold ml-1 cursor-pointer"
+                        title={isUr ? 'واپس بل میں شامل کریں' : 'Undo remove'}
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{isUr ? 'واپس' : 'Undo'}</span>
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Discount & Totals */}
@@ -323,6 +414,15 @@ export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onCl
               </span>
               <span className="text-base font-black text-emerald-800">PKR {netTotal.toLocaleString()}</span>
             </div>
+
+            {amountDiff < 0 && (
+              <div className="border-t border-rose-200 pt-1.5 flex justify-between items-center text-xs text-rose-700 font-bold">
+                <span className="font-sans">
+                  {isUr ? 'گاہک کو واپسی / بل میں کمی:' : 'Refund / Reduction vs Original Bill:'}
+                </span>
+                <span>- PKR {Math.abs(amountDiff).toLocaleString()}</span>
+              </div>
+            )}
           </div>
 
           {/* Notice info */}
@@ -330,8 +430,8 @@ export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onCl
             <AlertCircle className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
               {isUr
-                ? 'وزن یا ریٹ تبدیل کرنے کی صورت میں انوینٹری سٹاک خودکار ایڈجسٹ ہو جائے گا اور گلے کی کیش درست ہو جائے گی۔'
-                : 'Adjusting weight or rate will automatically synchronize inventory stock and cash drawer totals.'}
+                ? 'کسی آئٹم کو ڈیلیٹ کرنے یا وزن کم کرنے پر وہ مال خودکار سٹاک (Inventory و POS) میں واپس آ جائے گا، روزنامچہ و گلہ کیش درست ہو جائے گا، اور کھاتہ بل ہونے کی صورت میں گاہک کا بقایا بھی خودکار کم ہو جائے گا۔'
+                : 'Deleting an item or reducing weight automatically returns stock to Inventory & POS, adjusts Daily Memo & cash drawer totals, and updates Customer Khata balance if applicable.'}
             </p>
           </div>
         </div>
@@ -362,10 +462,18 @@ export const EditMemoModal: React.FC<EditMemoModalProps> = ({ memo, isOpen, onCl
               type="button"
               onClick={handleSave}
               disabled={isSubmitting}
-              className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white font-bold transition-all shadow-xs cursor-pointer"
+              className={`inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg text-white font-bold transition-all shadow-xs cursor-pointer disabled:opacity-60 ${
+                items.length === 0
+                  ? 'bg-rose-700 hover:bg-rose-800'
+                  : 'bg-emerald-800 hover:bg-emerald-700'
+              }`}
             >
-              <Save className="w-3.5 h-3.5" />
-              <span>{isUr ? 'تبدیلیاں محفوظ کریں' : 'Save Changes'}</span>
+              {items.length === 0 ? <Trash2 className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+              <span>
+                {items.length === 0
+                  ? (isUr ? 'میمو حذف کر کے تمام مال واپس لیں' : 'Delete Memo & Return All')
+                  : (isUr ? 'تبدیلیاں محفوظ کریں' : 'Save Changes')}
+              </span>
             </button>
           </div>
         </div>
