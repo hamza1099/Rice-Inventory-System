@@ -6,7 +6,11 @@ import { ResetPasswordModal } from '../components/users/ResetPasswordModal';
 import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { notifySuccess, notifyInfo, notifyError } from '../utils/toast';
 import { usePos } from '../context/PosContext';
-import { registerFirebaseUser } from '../service/firebaseClient';
+import {
+  registerFirebaseUser,
+  updateCurrentFirebaseUserPassword,
+  updateOtherFirebaseUserPassword
+} from '../service/firebaseClient';
 import {
   subscribeToUsers,
   addUserDoc,
@@ -16,7 +20,7 @@ import {
 } from '../service/firestoreService';
 
 export const UserManagementScreen: React.FC = () => {
-  const { language } = usePos();
+  const { language, currentUser, userProfile, setUserProfile } = usePos();
   const isUr = language === 'ur';
 
   const [users, setUsers] = useState<TerminalUser[]>([]);
@@ -67,8 +71,55 @@ export const UserManagementScreen: React.FC = () => {
   };
 
   const handleSavePassword = async (userId: string, newPassword: string) => {
-    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, password: newPassword } : u)));
-    await updateUserPasswordDoc(userId, newPassword).catch(console.error);
+    const targetUser = users.find((u) => u.id === userId);
+    const nowIso = new Date().toISOString();
+
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.id === userId ? { ...u, password: newPassword, passwordUpdatedAt: nowIso } : u
+      )
+    );
+
+    if (
+      userProfile &&
+      (userProfile.id === userId ||
+        (targetUser?.email && userProfile.email?.toLowerCase() === targetUser.email.toLowerCase()))
+    ) {
+      const updatedProfile: TerminalUser = {
+        ...userProfile,
+        password: newPassword,
+        passwordUpdatedAt: nowIso
+      };
+      setUserProfile(updatedProfile);
+      try {
+        localStorage.setItem('ricecms_user_profile', JSON.stringify(updatedProfile));
+      } catch (_) {}
+    }
+
+    await updateUserPasswordDoc(userId, newPassword);
+
+    // Sync with Firebase Auth whenever possible (requires >= 6 chars in Firebase Auth)
+    if (newPassword.length >= 6) {
+      try {
+        const isCurrentAuthUser =
+          currentUser &&
+          (currentUser.uid === userId ||
+            (targetUser?.email &&
+              currentUser.email?.trim().toLowerCase() === targetUser.email.trim().toLowerCase()));
+
+        if (isCurrentAuthUser) {
+          await updateCurrentFirebaseUserPassword(newPassword, targetUser?.password);
+        } else if (targetUser?.email && targetUser?.password) {
+          await updateOtherFirebaseUserPassword(
+            targetUser.email.trim(),
+            targetUser.password,
+            newPassword
+          );
+        }
+      } catch (err: any) {
+        console.warn('Firebase Auth password sync note:', err?.message);
+      }
+    }
   };
 
   return (

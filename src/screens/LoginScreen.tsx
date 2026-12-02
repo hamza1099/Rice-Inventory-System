@@ -12,8 +12,14 @@ import {
 } from 'lucide-react';
 import { usePos } from '../context/PosContext';
 import { RouteName } from '../routes/RouteName';
-import { notifySuccess, notifyError, notifyInfo } from '../utils/toast';
-import { loginWithFirebase, resetFirebasePassword } from '../service/firebaseClient';
+import { notifySuccess, notifyError } from '../utils/toast';
+import { loginWithFirebase, logoutFirebase, resetFirebasePassword } from '../service/firebaseClient';
+import {
+  getUserDocsByEmail,
+  verifyUserCredentialsInFirestore,
+  updateUserPasswordDoc,
+  markForgotPasswordRequestedDoc
+} from '../service/firestoreService';
 
 // User assets
 import logoImg from '../assets/logo.jpg';
@@ -21,7 +27,7 @@ import loginBg from '../assets/login background.jpg';
 
 export const LoginScreen: React.FC = () => {
   const navigate = useNavigate();
-  const { setIsTerminalLocked, language } = usePos();
+  const { setIsTerminalLocked, loginWithProfile, language } = usePos();
   const isUr = language === 'ur';
 
   const [email, setEmail] = useState<string>('');
@@ -32,7 +38,8 @@ export const LoginScreen: React.FC = () => {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !email.includes('@')) {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
       notifyError(isUr ? 'براہ کرم درست ای میل درج کریں۔' : 'Please enter a valid email address.');
       return;
     }
@@ -44,7 +51,44 @@ export const LoginScreen: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const userCredential = await loginWithFirebase(email.trim(), password);
+      const userCredential = await loginWithFirebase(cleanEmail, password);
+
+      // Verify user status and check if Admin overrode password in User Management
+      try {
+        const matchingDocs = await getUserDocsByEmail(cleanEmail);
+        const activeDoc = [...matchingDocs].sort((a, b) =>
+          (b.passwordUpdatedAt || '').localeCompare(a.passwordUpdatedAt || '')
+        )[0];
+
+        if (activeDoc?.status === 'Inactive') {
+          await logoutFirebase().catch(console.error);
+          notifyError(
+            isUr
+              ? 'آپ کا اکاؤنٹ غیر فعال (Inactive) ہے۔ ایڈمن سے رابطہ کریں۔'
+              : 'Your account has been deactivated. Please contact Admin.'
+          );
+          return;
+        }
+
+        if (
+          activeDoc?.password &&
+          activeDoc.passwordUpdatedAt &&
+          (!activeDoc.forgotPasswordAt || activeDoc.passwordUpdatedAt > activeDoc.forgotPasswordAt) &&
+          activeDoc.password !== password
+        ) {
+          await logoutFirebase().catch(console.error);
+          notifyError(isUr ? 'ای میل یا پاس ورڈ غلط ہے۔' : 'Invalid email or password. Please verify credentials.');
+          return;
+        }
+
+        if (activeDoc && activeDoc.password !== password) {
+          updateUserPasswordDoc(activeDoc.id, password).catch(console.error);
+        }
+      } catch (checkErr) {
+        console.warn('User profile pre-check warning:', checkErr);
+      }
+
+      localStorage.removeItem('ricecms_firestore_auth');
       localStorage.setItem('ricecms_auth_active', 'true');
       setIsTerminalLocked(false);
       notifySuccess(
@@ -54,21 +98,52 @@ export const LoginScreen: React.FC = () => {
       );
       navigate(RouteName.POS_COUNTER);
     } catch (err: any) {
+      const code = err?.code || '';
+      const isCredentialError =
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found' ||
+        code === 'auth/invalid-login-credentials';
+
+      // Fallback to Firestore user record (handles passwords updated in User Management or < 6 chars)
+      if (isCredentialError) {
+        try {
+          const fsResult = await verifyUserCredentialsInFirestore(cleanEmail, password);
+          if (fsResult.status === 'ok') {
+            loginWithProfile(fsResult.user);
+            notifySuccess(
+              isUr
+                ? `خوش آمدید! ${fsResult.user.urduName || fsResult.user.name} لاگ ان ہو گیا`
+                : `Terminal authorized! Welcome ${fsResult.user.email}`
+            );
+            navigate(RouteName.POS_COUNTER);
+            return;
+          }
+          if (fsResult.status === 'inactive') {
+            notifyError(
+              isUr
+                ? 'آپ کا اکاؤنٹ غیر فعال (Inactive) ہے۔ ایڈمن سے رابطہ کریں۔'
+                : 'Your account has been deactivated. Please contact Admin.'
+            );
+            return;
+          }
+        } catch (fsErr) {
+          console.warn('Firestore credential check note:', fsErr);
+        }
+      }
+
       console.error('Firebase Auth Error:', err);
       let errorMsg = isUr ? 'لاگ ان ناممکن رہا۔ براہ کرم تفصیل چیک کریں۔' : 'Authentication failed. Please verify credentials.';
-      const code = err.code || '';
 
-      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+      if (isCredentialError) {
         errorMsg = isUr ? 'ای میل یا پاس ورڈ غلط ہے۔' : 'Invalid email or password. Please verify credentials.';
-      } else if (code === 'auth/user-not-found') {
-        errorMsg = isUr ? 'اس ای میل کے ساتھ کوئی اکاؤنٹ نہیں ملا۔' : 'No account found with this email.';
       } else if (code === 'auth/invalid-email') {
         errorMsg = isUr ? 'ای میل کا فارمیٹ غلط ہے۔' : 'Invalid email address format.';
       } else if (code === 'auth/too-many-requests') {
         errorMsg = isUr ? 'کئی غلط کوششوں کی وجہ سے لاگ ان عارضی بند ہے۔ بعد میں کوشش کریں۔' : 'Access blocked due to multiple failed attempts. Try again later.';
       } else if (code === 'auth/network-request-failed') {
         errorMsg = isUr ? 'انٹرنیٹ کنکشن کا مسئلہ ہے۔ نیٹ ورک چیک کریں۔' : 'Network error. Please check your internet connection.';
-      } else if (err.message) {
+      } else if (err?.message) {
         errorMsg = err.message;
       }
 
@@ -79,17 +154,19 @@ export const LoginScreen: React.FC = () => {
   };
 
   const handleForgotPassword = async () => {
-    if (!email.trim() || !email.includes('@')) {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
       notifyError(isUr ? 'پاس ورڈ ری سیٹ کے لیے پہلے اپنا ای میل درج کریں۔' : 'Please enter your email address first to reset password.');
       return;
     }
 
     try {
-      await resetFirebasePassword(email.trim());
+      await resetFirebasePassword(cleanEmail);
+      await markForgotPasswordRequestedDoc(cleanEmail);
       notifySuccess(
         isUr
-          ? `پاس ورڈ ری سیٹ کا لنک ${email} پر بھیج دیا گیا ہے!`
-          : `Password reset email sent to ${email}!`
+          ? `پاس ورڈ ری سیٹ کا لنک ${cleanEmail} پر بھیج دیا گیا ہے!`
+          : `Password reset email sent to ${cleanEmail}!`
       );
     } catch (err: any) {
       console.error('Reset password error:', err);

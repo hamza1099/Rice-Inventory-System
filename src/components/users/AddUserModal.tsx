@@ -20,6 +20,8 @@ export interface TerminalUser {
   terminal: string;
   shift?: string;
   password?: string;
+  passwordUpdatedAt?: string;
+  forgotPasswordAt?: string;
   status: 'Active' | 'Inactive';
   phone?: string;
 }

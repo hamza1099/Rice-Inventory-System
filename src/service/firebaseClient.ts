@@ -6,6 +6,9 @@ import {
   onAuthStateChanged,
   sendPasswordResetEmail,
   createUserWithEmailAndPassword,
+  updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
   type User as FirebaseUser
 } from "firebase/auth";
 import {
@@ -57,6 +60,46 @@ export const registerFirebaseUser = async (email: string, pass: string): Promise
   const cred = await createUserWithEmailAndPassword(secondaryAuth, email, pass);
   await signOut(secondaryAuth);
   return cred.user.uid;
+};
+
+export const updateCurrentFirebaseUserPassword = async (
+  newPassword: string,
+  oldPassword?: string
+): Promise<boolean> => {
+  const user = auth.currentUser;
+  if (!user) return false;
+  try {
+    await updatePassword(user, newPassword);
+    return true;
+  } catch (err: any) {
+    if (err?.code === "auth/requires-recent-login" && oldPassword && user.email) {
+      const cred = EmailAuthProvider.credential(user.email, oldPassword);
+      await reauthenticateWithCredential(user, cred);
+      await updatePassword(user, newPassword);
+      return true;
+    }
+    throw err;
+  }
+};
+
+export const updateOtherFirebaseUserPassword = async (
+  email: string,
+  oldPassword: string,
+  newPassword: string
+): Promise<boolean> => {
+  try {
+    const cred = await signInWithEmailAndPassword(secondaryAuth, email, oldPassword);
+    if (cred.user) {
+      await updatePassword(cred.user, newPassword);
+    }
+    await signOut(secondaryAuth);
+    return true;
+  } catch (err) {
+    try {
+      await signOut(secondaryAuth);
+    } catch (_) {}
+    throw err;
+  }
 };
 
 export { onAuthStateChanged, type FirebaseUser };

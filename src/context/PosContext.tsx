@@ -52,6 +52,7 @@ import {
   closeCashDrawerDoc,
   saveDayClosingDoc,
   getOrCreateUserDoc,
+  verifyUserSessionDoc,
   clearMockDataIfPresent
 } from '../service/firestoreService';
 import { getPakistanDateIso, getPakistanDateStr, parseDateStrToIso, formatIsoToHuman } from '../utils/dateUtils';
@@ -61,7 +62,9 @@ interface PosContextType {
   // Authentication & Logged In User
   currentUser: FirebaseUser | null;
   userProfile: TerminalUser | null;
+  setUserProfile: React.Dispatch<React.SetStateAction<TerminalUser | null>>;
   isAuthLoading: boolean;
+  loginWithProfile: (profile: TerminalUser) => void;
   logout: () => Promise<void>;
   // Products & Cart
   products: Product[];
@@ -555,9 +558,21 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
 
+  const loginWithProfile = (profile: TerminalUser) => {
+    try {
+      localStorage.setItem('ricecms_auth_active', 'true');
+      localStorage.setItem('ricecms_firestore_auth', 'true');
+      localStorage.setItem('ricecms_user_profile', JSON.stringify(profile));
+    } catch (_) {}
+    setUserProfile(profile);
+    setIsTerminalLocked(false);
+    setIsAuthLoading(false);
+  };
+
   const logout = async () => {
     try {
       localStorage.removeItem('ricecms_auth_active');
+      localStorage.removeItem('ricecms_firestore_auth');
       localStorage.removeItem('ricecms_user_profile');
       await logoutFirebase();
     } catch (e) {
@@ -597,20 +612,54 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Listen to Firebase Authentication State
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser) {
-        localStorage.setItem('ricecms_auth_active', 'true');
-        setCurrentUser(fbUser);
-        setIsTerminalLocked(false);
         try {
           const profile = await getOrCreateUserDoc(fbUser);
+          if (profile && profile.status === 'Inactive') {
+            localStorage.removeItem('ricecms_auth_active');
+            localStorage.removeItem('ricecms_firestore_auth');
+            localStorage.removeItem('ricecms_user_profile');
+            await logoutFirebase().catch(console.error);
+            setCurrentUser(null);
+            setUserProfile(null);
+            setIsTerminalLocked(true);
+            setIsAuthLoading(false);
+            return;
+          }
+          localStorage.setItem('ricecms_auth_active', 'true');
+          localStorage.removeItem('ricecms_firestore_auth');
+          setCurrentUser(fbUser);
+          setIsTerminalLocked(false);
           setUserProfile(profile);
           if (profile) {
             localStorage.setItem('ricecms_user_profile', JSON.stringify(profile));
           }
         } catch (err) {
           console.error('Failed to sync user profile:', err);
+          localStorage.setItem('ricecms_auth_active', 'true');
+          setCurrentUser(fbUser);
+          setIsTerminalLocked(false);
         }
       } else {
+        const isFirestoreAuth = localStorage.getItem('ricecms_firestore_auth') === 'true';
+        const savedProfileRaw = localStorage.getItem('ricecms_user_profile');
+        if (isFirestoreAuth && savedProfileRaw) {
+          try {
+            const parsed: TerminalUser = JSON.parse(savedProfileRaw);
+            const verified = await verifyUserSessionDoc(parsed.id, parsed.email);
+            if (verified && verified.status !== 'Inactive') {
+              localStorage.setItem('ricecms_auth_active', 'true');
+              localStorage.setItem('ricecms_user_profile', JSON.stringify(verified));
+              setUserProfile(verified);
+              setIsTerminalLocked(false);
+              setIsAuthLoading(false);
+              return;
+            }
+          } catch (err) {
+            console.error('Firestore session check failed:', err);
+          }
+        }
         localStorage.removeItem('ricecms_auth_active');
+        localStorage.removeItem('ricecms_firestore_auth');
         localStorage.removeItem('ricecms_user_profile');
         setCurrentUser(null);
         setUserProfile(null);
@@ -2041,7 +2090,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         currentUser,
         userProfile,
+        setUserProfile,
         isAuthLoading,
+        loginWithProfile,
         logout,
         products,
         isProductsLoading,

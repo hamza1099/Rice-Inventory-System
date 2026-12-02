@@ -865,11 +865,127 @@ export const deleteUserDoc = async (id: string): Promise<void> => {
 };
 
 export const updateUserPasswordDoc = async (id: string, newPassword: string): Promise<void> => {
+  const nowIso = new Date().toISOString();
   const docRef = doc(db, USERS_COLLECTION, id);
-  await updateDoc(docRef, {
-    password: newPassword,
-    updatedAt: new Date().toISOString()
+  const snap = await getDoc(docRef);
+  let userEmail = '';
+
+  if (snap.exists()) {
+    userEmail = (snap.data()?.email || '').trim().toLowerCase();
+    await updateDoc(docRef, {
+      password: newPassword,
+      passwordUpdatedAt: nowIso,
+      updatedAt: nowIso
+    });
+  } else {
+    await setDoc(
+      docRef,
+      {
+        password: newPassword,
+        passwordUpdatedAt: nowIso,
+        updatedAt: nowIso
+      },
+      { merge: true }
+    );
+  }
+
+  // Also sync password across any duplicate docs sharing the same email
+  if (userEmail) {
+    try {
+      const allUsersSnap = await getDocs(collection(db, USERS_COLLECTION));
+      for (const d of allUsersSnap.docs) {
+        if (d.id !== id && (d.data().email || '').trim().toLowerCase() === userEmail) {
+          await updateDoc(d.ref, {
+            password: newPassword,
+            passwordUpdatedAt: nowIso,
+            updatedAt: nowIso
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('Duplicate user email password sync notice:', err);
+    }
+  }
+};
+
+export const getUserDocsByEmail = async (email: string): Promise<TerminalUser[]> => {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) return [];
+  const allUsersSnap = await getDocs(collection(db, USERS_COLLECTION));
+  return allUsersSnap.docs
+    .filter((d) => (d.data().email || '').trim().toLowerCase() === cleanEmail)
+    .map((d) => ({ id: d.id, ...(d.data() as Omit<TerminalUser, 'id'>) }));
+};
+
+export const verifyUserCredentialsInFirestore = async (
+  email: string,
+  password: string
+): Promise<
+  | { status: 'ok'; user: TerminalUser }
+  | { status: 'inactive' }
+  | { status: 'mismatch' }
+  | { status: 'not_found' }
+> => {
+  const matches = await getUserDocsByEmail(email);
+  if (matches.length === 0) {
+    return { status: 'not_found' };
+  }
+
+  // Sort most recently updated first so latest password update wins if duplicate docs exist
+  const sorted = [...matches].sort((a, b) => {
+    const tA = a.passwordUpdatedAt || '';
+    const tB = b.passwordUpdatedAt || '';
+    return tB.localeCompare(tA);
   });
+
+  const exactMatch = sorted.find((u) => u.password === password);
+  if (exactMatch) {
+    if (exactMatch.status === 'Inactive') {
+      return { status: 'inactive' };
+    }
+    return { status: 'ok', user: exactMatch };
+  }
+
+  if (sorted.every((u) => u.status === 'Inactive')) {
+    return { status: 'inactive' };
+  }
+
+  return { status: 'mismatch' };
+};
+
+export const verifyUserSessionDoc = async (
+  id: string,
+  email?: string
+): Promise<TerminalUser | null> => {
+  if (id) {
+    try {
+      const snap = await getDoc(doc(db, USERS_COLLECTION, id));
+      if (snap.exists()) {
+        return { id: snap.id, ...(snap.data() as Omit<TerminalUser, 'id'>) };
+      }
+    } catch (_) {}
+  }
+  if (email) {
+    const matches = await getUserDocsByEmail(email);
+    if (matches.length > 0) return matches[0];
+  }
+  return null;
+};
+
+export const markForgotPasswordRequestedDoc = async (email: string): Promise<void> => {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) return;
+  try {
+    const allUsersSnap = await getDocs(collection(db, USERS_COLLECTION));
+    const nowIso = new Date().toISOString();
+    for (const d of allUsersSnap.docs) {
+      if ((d.data().email || '').trim().toLowerCase() === cleanEmail) {
+        await updateDoc(d.ref, { forgotPasswordAt: nowIso });
+      }
+    }
+  } catch (err) {
+    console.warn('Could not mark forgotPasswordAt:', err);
+  }
 };
 
 // =========================================================================
@@ -956,17 +1072,17 @@ export const getOrCreateUserDoc = async (firebaseUser: {
   const userDocRef = doc(db, USERS_COLLECTION, firebaseUser.uid);
   const snap = await getDoc(userDocRef);
   if (snap.exists()) {
-    return snap.data() as TerminalUser;
+    return { id: snap.id, ...(snap.data() as Omit<TerminalUser, 'id'>) };
   }
 
   // Also check if document exists by email
   const colRef = collection(db, USERS_COLLECTION);
   const allUsersSnap = await getDocs(colRef);
   const existing = allUsersSnap.docs.find(
-    (d) => d.data().email?.toLowerCase() === firebaseUser.email?.toLowerCase()
+    (d) => d.data().email?.trim().toLowerCase() === firebaseUser.email?.trim().toLowerCase()
   );
   if (existing) {
-    return existing.data() as TerminalUser;
+    return { id: existing.id, ...(existing.data() as Omit<TerminalUser, 'id'>) };
   }
 
   const emailName = (firebaseUser.email || '').split('@')[0] || 'User';

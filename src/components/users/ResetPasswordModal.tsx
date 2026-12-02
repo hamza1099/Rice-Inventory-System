@@ -8,7 +8,7 @@ interface ResetPasswordModalProps {
   isOpen: boolean;
   onClose: () => void;
   user: TerminalUser | null;
-  onSave: (userId: string, newPassword: string) => void;
+  onSave: (userId: string, newPassword: string) => Promise<void> | void;
 }
 
 export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
@@ -23,10 +23,11 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
   const [newPassword, setNewPassword] = useState<string>('');
   const [confirmPassword, setConfirmPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
 
   if (!isOpen || !user) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPassword || newPassword.length < 4) {
       notifyWarning(isUr ? 'پاس ورڈ کم از کم 4 ہندسے یا حروف ہونا چاہیے' : 'Password must be at least 4 characters long');
@@ -37,11 +38,19 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
       return;
     }
 
-    onSave(user.id, newPassword);
-    notifySuccess(isUr ? `${user.name} کا پاس ورڈ کامیابی سے تبدیل ہو گیا!` : `Password updated successfully for ${user.name}!`);
-    setNewPassword('');
-    setConfirmPassword('');
-    onClose();
+    setIsSaving(true);
+    try {
+      await onSave(user.id, newPassword);
+      notifySuccess(isUr ? `${user.name} کا پاس ورڈ کامیابی سے تبدیل ہو گیا!` : `Password updated successfully for ${user.name}!`);
+      setNewPassword('');
+      setConfirmPassword('');
+      onClose();
+    } catch (err) {
+      console.error('Failed to update password:', err);
+      notifyWarning(isUr ? 'پاس ورڈ اپڈیٹ کرنے میں خرابی پیش آئی۔' : 'Failed to update password. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -141,9 +150,12 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 active:scale-98 text-white font-bold transition-all shadow-xs cursor-pointer"
+              disabled={isSaving}
+              className="px-4 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 active:scale-98 text-white font-bold transition-all shadow-xs cursor-pointer disabled:opacity-60"
             >
-              {isUr ? 'پاس ورڈ محفوظ کریں' : 'Update Password'}
+              {isSaving
+                ? (isUr ? 'محفوظ ہو رہا ہے...' : 'Updating...')
+                : (isUr ? 'پاس ورڈ محفوظ کریں' : 'Update Password')}
             </button>
           </div>
         </form>
