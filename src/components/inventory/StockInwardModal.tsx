@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import type { InventoryItem } from '../../types';
 import {
   X,
@@ -9,7 +9,10 @@ import {
   AlertTriangle,
   BadgePercent,
   Calculator,
-  Layers
+  Layers,
+  Search,
+  ChevronDown,
+  Check
 } from 'lucide-react';
 import { usePos } from '../../context/PosContext';
 import { notifySuccess, notifyWarning } from '../../utils/toast';
@@ -47,9 +50,20 @@ export const StockInwardModal: React.FC<StockInwardModalProps> = ({
   const [sourceMandi, setSourceMandi] = useState<string>('');
   const [lotNote, setLotNote] = useState<string>('');
 
+  // Searchable variety dropdown state
+  const [isVarietyDropdownOpen, setIsVarietyDropdownOpen] = useState<boolean>(false);
+  const [varietySearch, setVarietySearch] = useState<string>('');
+  const [highlightedIndex, setHighlightedIndex] = useState<number>(0);
+  const varietyDropdownRef = useRef<HTMLDivElement | null>(null);
+  const varietySearchInputRef = useRef<HTMLInputElement | null>(null);
+
   // Initialize or reset selectedItemId when modal opens or initialItem changes
   useEffect(() => {
     if (isOpen) {
+      setBags(0);
+      setVarietySearch('');
+      setIsVarietyDropdownOpen(false);
+      setHighlightedIndex(0);
       if (initialItem) {
         setSelectedItemId(initialItem.id);
       } else {
@@ -57,6 +71,65 @@ export const StockInwardModal: React.FC<StockInwardModalProps> = ({
       }
     }
   }, [isOpen, initialItem]);
+
+  useEffect(() => {
+    if (!isVarietyDropdownOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (varietyDropdownRef.current && !varietyDropdownRef.current.contains(e.target as Node)) {
+        setIsVarietyDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isVarietyDropdownOpen]);
+
+  useEffect(() => {
+    if (isVarietyDropdownOpen) {
+      setHighlightedIndex(0);
+      const timer = setTimeout(() => {
+        varietySearchInputRef.current?.focus();
+      }, 10);
+      return () => clearTimeout(timer);
+    }
+  }, [isVarietyDropdownOpen]);
+
+  const filteredVarieties = useMemo(() => {
+    const q = varietySearch.trim().toLowerCase();
+    if (!q) return inventory;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return inventory.filter((inv) => {
+      const haystack = [
+        inv.varietyName,
+        inv.urduName,
+        inv.category,
+        inv.sku,
+        inv.packagingStandard
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return tokens.every((tok) => haystack.includes(tok));
+    });
+  }, [inventory, varietySearch]);
+
+  const formatOptionLabel = (inv: InventoryItem) => {
+    const isInvLoose =
+      inv.packagingStandard?.includes('Loose') ||
+      inv.packagingStandard?.includes('Minor') ||
+      inv.packagingStandard === 'loose_minor';
+    const stockDesc = isInvLoose
+      ? `${inv.physicalStockKg < 1 ? `${Math.round(inv.physicalStockKg * 1000)}g` : `${inv.physicalStockKg} kg`} ${isUr ? 'کھلا' : 'Loose'}`
+      : `${inv.physicalStockKg.toLocaleString()} ${inv.unitType === 'piece' ? (isUr ? 'دانے' : 'pcs') : inv.unitType === 'liter' ? (isUr ? 'لیٹر' : 'L') : (isUr ? 'کلو' : 'kg')} (${inv.bagsCount} ${isUr ? 'بوری' : 'bags'})`;
+    return isUr
+      ? `${inv.urduName || inv.varietyName} • سٹاک: ${stockDesc} • سابقہ لاگت: PKR ${inv.costPerKg}/کلو`
+      : `${inv.varietyName} • Stock: ${stockDesc} • Prev Cost: PKR ${inv.costPerKg}/kg`;
+  };
+
+  const handleSelectVariety = (invId: string) => {
+    setSelectedItemId(invId);
+    setIsVarietyDropdownOpen(false);
+    setVarietySearch('');
+  };
 
   const activeItem = inventory.find((i) => i.id === selectedItemId) || null;
   const isMinorLoose = Boolean(
@@ -219,34 +292,170 @@ export const StockInwardModal: React.FC<StockInwardModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-4 space-y-3.5 max-h-[82vh] overflow-y-auto">
-          {/* Variety Selector Dropdown (Crucial: User selects which variety arrived!) */}
-          <div className="bg-emerald-50/90 p-3 rounded-lg border-2 border-emerald-600 space-y-1.5 shadow-2xs">
+          {/* Searchable Variety Selector Combobox */}
+          <div
+            ref={varietyDropdownRef}
+            className="bg-emerald-50/90 p-3 rounded-lg border-2 border-emerald-600 space-y-1.5 shadow-2xs relative"
+          >
             <div className="flex items-center justify-between">
               <label className="text-xs font-black text-emerald-950 flex items-center gap-1.5">
                 <Layers className="w-4 h-4 text-emerald-700" />
-                <span>{isUr ? 'کس چاول کی آمد درج کرنی ہے؟:' : 'Select Rice Variety:'}</span>
+                <span>{isUr ? 'کس جنس / آئٹم کی آمد درج کرنی ہے؟:' : 'Select Variety / Item:'}</span>
               </label>
+              <span className="text-[10px] font-bold text-emerald-800">
+                {inventory.length} {isUr ? 'اشیاء' : 'Items'}
+              </span>
             </div>
-            <select
-              value={selectedItemId}
-              onChange={(e) => setSelectedItemId(e.target.value)}
-              className="w-full text-xs font-bold px-3 py-2 border-2 border-emerald-600 rounded bg-white text-slate-900 shadow-2xs focus:outline-hidden cursor-pointer"
+
+            {/* Trigger Button */}
+            <button
+              type="button"
+              onClick={() => setIsVarietyDropdownOpen((prev) => !prev)}
+              className="w-full flex items-center justify-between gap-2 text-left text-xs font-bold px-3 py-2 border-2 border-emerald-600 rounded-lg bg-white text-slate-900 shadow-2xs hover:bg-emerald-50/40 focus:outline-hidden cursor-pointer transition-colors"
             >
-              <option value="">{isUr ? '-- چاول کی جنس کا انتخاب کریں --' : '-- Select Rice Variety --'}</option>
-              {inventory.map((inv) => {
-                const isInvLoose = inv.packagingStandard?.includes('Loose') || inv.packagingStandard?.includes('Minor') || inv.packagingStandard === 'loose_minor';
-                const stockDesc = isInvLoose
-                  ? `${inv.physicalStockKg < 1 ? `${Math.round(inv.physicalStockKg * 1000)}g` : `${inv.physicalStockKg} kg`} کھلا`
-                  : `${inv.physicalStockKg.toLocaleString()} ${inv.unitType === 'piece' ? (isUr ? 'دانے' : 'pcs') : inv.unitType === 'liter' ? (isUr ? 'لیٹر' : 'L') : (isUr ? 'کلو' : 'kg')} (${inv.bagsCount} بوری)`;
-                return (
-                  <option key={inv.id} value={inv.id}>
-                    {isUr
-                      ? `${inv.urduName || inv.varietyName} • سٹاک: ${stockDesc} • سابقہ لاگت: PKR ${inv.costPerKg}/کلو`
-                      : `${inv.varietyName} • Stock: ${stockDesc} • Prev Cost: PKR ${inv.costPerKg}/kg`}
-                  </option>
-                );
-              })}
-            </select>
+              <span className="truncate">
+                {activeItem
+                  ? formatOptionLabel(activeItem)
+                  : (isUr ? '-- تلاش یا منتخب کرنے کے لیے کلک کریں --' : '-- Click to search or select item --')}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-emerald-700 shrink-0 transition-transform duration-150 ${
+                  isVarietyDropdownOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {/* Dropdown Search & Filtered Options Panel */}
+            {isVarietyDropdownOpen && (
+              <div className="absolute left-3 right-3 top-[calc(100%-6px)] z-40 bg-white border-2 border-emerald-600 rounded-xl shadow-2xl overflow-hidden animate-in fade-in duration-100">
+                {/* Search Input Box */}
+                <div className="p-2 bg-emerald-50/80 border-b border-emerald-200 flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-emerald-700 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      ref={varietySearchInputRef}
+                      type="text"
+                      value={varietySearch}
+                      onChange={(e) => {
+                        setVarietySearch(e.target.value);
+                        setHighlightedIndex(0);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setHighlightedIndex((prev) =>
+                            filteredVarieties.length > 0 ? Math.min(prev + 1, filteredVarieties.length - 1) : 0
+                          );
+                        } else if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setHighlightedIndex((prev) => Math.max(prev - 1, 0));
+                        } else if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const target = filteredVarieties[highlightedIndex];
+                          if (target) handleSelectVariety(target.id);
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setIsVarietyDropdownOpen(false);
+                        }
+                      }}
+                      placeholder={
+                        isUr
+                          ? 'یہاں نام لکھ کر تلاش کریں (مثلاً daal, basmati, mirch)...'
+                          : 'Type name to filter (e.g. daal, basmati, mirch)...'
+                      }
+                      className="w-full pl-8 pr-7 py-1.5 bg-white border border-emerald-400 focus:border-emerald-700 rounded-lg text-xs font-bold text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-emerald-600/20"
+                    />
+                    {varietySearch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVarietySearch('');
+                          varietySearchInputRef.current?.focus();
+                        }}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        title={isUr ? 'صاف کریں' : 'Clear search'}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <span className="text-[10px] font-bold text-emerald-800 whitespace-nowrap px-1.5">
+                    {filteredVarieties.length}/{inventory.length}
+                  </span>
+                </div>
+
+                {/* Filtered Results List */}
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                  {filteredVarieties.length === 0 ? (
+                    <div className="py-6 px-3 text-center text-slate-500 text-xs">
+                      <p className="font-bold text-slate-700">
+                        {isUr
+                          ? `"${varietySearch}" سے ملتی جلتی کوئی جنس نہیں ملی`
+                          : `No items found matching "${varietySearch}"`}
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {isUr ? 'کوئی دوسرا لفظ لکھ کر تلاش کریں۔' : 'Try a different keyword or SKU.'}
+                      </p>
+                    </div>
+                  ) : (
+                    filteredVarieties.map((inv, idx) => {
+                      const isSelected = inv.id === selectedItemId;
+                      const isHighlighted = idx === highlightedIndex;
+                      const isInvLoose =
+                        inv.packagingStandard?.includes('Loose') ||
+                        inv.packagingStandard?.includes('Minor') ||
+                        inv.packagingStandard === 'loose_minor';
+                      const stockDesc = isInvLoose
+                        ? `${inv.physicalStockKg < 1 ? `${Math.round(inv.physicalStockKg * 1000)}g` : `${inv.physicalStockKg} kg`} ${isUr ? 'کھلا' : 'Loose'}`
+                        : `${inv.physicalStockKg.toLocaleString()} ${inv.unitType === 'piece' ? (isUr ? 'دانے' : 'pcs') : inv.unitType === 'liter' ? (isUr ? 'لیٹر' : 'L') : (isUr ? 'کلو' : 'kg')} (${inv.bagsCount} ${isUr ? 'بوری' : 'bags'})`;
+
+                      return (
+                        <button
+                          key={inv.id}
+                          type="button"
+                          onMouseEnter={() => setHighlightedIndex(idx)}
+                          onClick={() => handleSelectVariety(inv.id)}
+                          className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-emerald-100/90 text-emerald-950'
+                              : isHighlighted
+                              ? 'bg-emerald-50 text-slate-900'
+                              : 'hover:bg-slate-50 text-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <img
+                              src={inv.imageUrl || DEFAULT_RICE_IMAGE}
+                              alt={inv.varietyName}
+                              className="w-7 h-7 rounded object-cover border border-slate-200 bg-white shrink-0"
+                              onError={(e) => {
+                                (e.target as HTMLImageElement).src = SVG_RICE_FALLBACK;
+                              }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-xs truncate">
+                                  {inv.varietyName}
+                                </span>
+                                {inv.urduName && (
+                                  <span className="urdu-text text-[11px] font-semibold text-emerald-800 truncate" dir="rtl">
+                                    ({inv.urduName})
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10.5px] text-slate-500 font-mono-num truncate">
+                                {isUr ? 'سٹاک:' : 'Stock:'} <strong className="text-slate-700">{stockDesc}</strong> • {isUr ? 'سابقہ لاگت:' : 'Prev Cost:'} PKR {inv.costPerKg}/{isUr ? 'کلو' : 'kg'}
+                              </div>
+                            </div>
+                          </div>
+                          {isSelected && <Check className="w-4 h-4 text-emerald-700 shrink-0" />}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {!activeItem ? (

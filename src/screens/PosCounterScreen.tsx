@@ -6,9 +6,10 @@ import { CashMemoBill } from '../components/pos/CashMemoBill';
 import { WeightEntryModal } from '../components/pos/WeightEntryModal';
 import { ReceiptPrintModal } from '../components/pos/ReceiptPrintModal';
 import { CashDrawerOpeningModal } from '../components/pos/CashDrawerOpeningModal';
-import { Search, Filter, Banknote, AlertTriangle, PlayCircle, Plus, PackagePlus, Check } from 'lucide-react';
+import { ManageFilterTagsModal } from '../components/common/ManageFilterTagsModal';
+import { Search, Filter, Banknote, AlertTriangle, PlayCircle, Plus, PackagePlus, Check, SlidersHorizontal } from 'lucide-react';
 import { RouteName } from '../routes/RouteName';
-import { getCustomCategories } from '../utils/categories';
+import { matchesFilterTag } from '../utils/categories';
 
 type PosSortMode = 'most_used' | 'in_stock_only' | 'low_stock' | 'price_asc' | 'price_desc' | 'name_asc';
 
@@ -17,6 +18,7 @@ export const PosCounterScreen: React.FC = () => {
   const {
     products,
     memos,
+    filterTags,
     cart,
     language,
     isDrawerOpen,
@@ -33,8 +35,15 @@ export const PosCounterScreen: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortMode, setSortMode] = useState<PosSortMode>('most_used');
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false);
+  const [isManageTagsOpen, setIsManageTagsOpen] = useState<boolean>(false);
   const filterDropdownRef = useRef<HTMLDivElement | null>(null);
   const [mobileTab, setMobileTab] = useState<'catalog' | 'bill'>('catalog');
+
+  useEffect(() => {
+    if (selectedCategory !== 'All' && !filterTags.some((t) => t.id === selectedCategory)) {
+      setSelectedCategory('All');
+    }
+  }, [filterTags, selectedCategory]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -59,21 +68,9 @@ export const PosCounterScreen: React.FC = () => {
     }
   }, [isPreviousSessionUnclosed, isDayClosed]);
 
-  const customCategories = getCustomCategories();
-
   const categories = [
     { id: 'All', en: 'All Items', ur: 'سب اشیاء' },
-    { id: 'Rice', en: 'Rice', ur: 'چاول' },
-    { id: 'Pulses', en: 'Pulses / Daal', ur: 'دالیں' },
-    { id: 'Spices', en: 'Spices', ur: 'کھلا مصالحہ' },
-    { id: 'Dry Fruit', en: 'Dry Fruit', ur: 'خشک میوہ جات' },
-    { id: 'Shan', en: 'Shan', ur: 'شان' },
-    { id: 'National', en: 'National', ur: 'نیشنل' },
-    { id: 'Oil & Ghee', en: 'Oil & Ghee', ur: 'تیل و گھی' },
-    { id: 'Atta', en: 'Atta', ur: 'آٹا' },
-    { id: 'Sugar', en: 'Sugar', ur: 'چینی' },
-    ...customCategories.map((c) => ({ id: c, en: c, ur: c })),
-    { id: 'Other', en: 'Other', ur: 'دیگر' }
+    ...filterTags
   ];
 
   // Compute how frequently each product appears across all recorded memos (plus recency tie-breaker)
@@ -114,98 +111,23 @@ export const PosCounterScreen: React.FC = () => {
     return { byId, byName };
   }, [memos]);
 
+  const activeCatTag = filterTags.find((t) => t.id === selectedCategory);
+
   const filteredProducts = useMemo(() => {
     const filtered = products.filter((p) => {
       let matchesCat = true;
-      if (selectedCategory !== 'All') {
-        const catLower = (p.category || '').toLowerCase();
-        const selLower = selectedCategory.toLowerCase();
-        if (selectedCategory === 'Rice') {
-          matchesCat = catLower.includes('rice') || catLower.includes('چاول') || catLower.includes('basmati') || catLower.includes('kainat') || catLower.includes('sella');
-        } else if (selectedCategory === 'Pulses') {
-          matchesCat = catLower.includes('pulse') || catLower.includes('daal') || catLower.includes('دال');
-        } else if (selectedCategory === 'Spices') {
-          matchesCat = catLower.includes('spice') || catLower.includes('کھلا مصالحہ');
-        } else if (selectedCategory === 'Dry Fruit') {
-          matchesCat =
-            catLower.includes('dry') ||
-            catLower.includes('fruit') ||
-            catLower.includes('میوہ') ||
-            catLower.includes('بادام') ||
-            p.name.toLowerCase().includes('dry fruit') ||
-            p.name.toLowerCase().includes('badam') ||
-            p.name.toLowerCase().includes('almond') ||
-            p.name.toLowerCase().includes('pista') ||
-            p.name.toLowerCase().includes('kaju') ||
-            p.name.toLowerCase().includes('cashew') ||
-            p.name.toLowerCase().includes('kishmish') ||
-            p.name.toLowerCase().includes('akhrot') ||
-            p.name.toLowerCase().includes('walnut') ||
-            p.name.toLowerCase().includes('anjeer') ||
-            p.name.toLowerCase().includes('khajoor') ||
-            Boolean(p.urduName && (
-              p.urduName.includes('بادام') ||
-              p.urduName.includes('پستہ') ||
-              p.urduName.includes('کاجو') ||
-              p.urduName.includes('اخروٹ') ||
-              p.urduName.includes('کشمش') ||
-              p.urduName.includes('انجیر') ||
-              p.urduName.includes('کھجور') ||
-              p.urduName.includes('میوہ')
-            ));
-        } else if (selectedCategory === 'Shan') {
-          matchesCat =
-            catLower.includes('shan') ||
-            (p.brand && p.brand.toLowerCase().includes('shan')) ||
-            p.name.toLowerCase().includes('shan') ||
-            (p.urduName && p.urduName.includes('شان'));
-        } else if (selectedCategory === 'National') {
-          matchesCat =
-            catLower.includes('national') ||
-            (p.brand && p.brand.toLowerCase().includes('national')) ||
-            p.name.toLowerCase().includes('national') ||
-            (p.urduName && p.urduName.includes('نیشنل'));
-        } else if (selectedCategory === 'Oil & Ghee') {
-          matchesCat = catLower.includes('oil') || catLower.includes('ghee') || catLower.includes('تیل') || catLower.includes('گھی');
-        } else if (selectedCategory === 'Atta') {
-          matchesCat =
-            catLower.includes('atta') ||
-            catLower.includes('آٹا') ||
-            catLower.includes('flour') ||
-            p.name.toLowerCase().includes('atta') ||
-            p.name.toLowerCase().includes('flour') ||
-            (p.urduName && p.urduName.includes('آٹا'));
-        } else if (selectedCategory === 'Sugar') {
-          matchesCat =
-            catLower.includes('sugar') ||
-            catLower.includes('چینی') ||
-            catLower.includes('shakar') ||
-            catLower.includes('شکر') ||
-            p.name.toLowerCase().includes('sugar') ||
-            p.name.toLowerCase().includes('cheeni') ||
-            p.name.toLowerCase().includes('shakar') ||
-            (p.urduName && (p.urduName.includes('چینی') || p.urduName.includes('شکر')));
-        } else if (selectedCategory === 'Other') {
-          matchesCat =
-            catLower.includes('other') ||
-            catLower.includes('دیگر') ||
-            (!catLower.includes('rice') &&
-              !catLower.includes('چاول') &&
-              !catLower.includes('pulse') &&
-              !catLower.includes('daal') &&
-              !catLower.includes('دال') &&
-              !catLower.includes('spice') &&
-              !catLower.includes('shan') &&
-              !catLower.includes('national') &&
-              !catLower.includes('oil') &&
-              !catLower.includes('ghee') &&
-              !catLower.includes('atta') &&
-              !catLower.includes('sugar') &&
-              !catLower.includes('dry') &&
-              !catLower.includes('میوہ'));
-        } else {
-          matchesCat = catLower.includes(selLower) || selLower.includes(catLower);
-        }
+      if (selectedCategory !== 'All' && activeCatTag) {
+        matchesCat = matchesFilterTag(
+          activeCatTag,
+          {
+            category: p.category,
+            name: p.name,
+            urduName: p.urduName,
+            brand: p.brand,
+            badgeLabel: p.badgeLabel
+          },
+          filterTags
+        );
       }
 
       const q = searchQuery.toLowerCase().trim();
@@ -270,7 +192,7 @@ export const PosCounterScreen: React.FC = () => {
       if (statA.latestIndex !== statB.latestIndex) return statA.latestIndex - statB.latestIndex;
       return a.name.localeCompare(b.name);
     });
-  }, [products, selectedCategory, searchQuery, sortMode, salesFrequencyMap]);
+  }, [products, selectedCategory, activeCatTag, filterTags, searchQuery, sortMode, salesFrequencyMap]);
 
   const filterOptions: { id: PosSortMode; en: string; ur: string }[] = [
     { id: 'most_used', en: 'Most Used (In Stock First)', ur: 'سب سے زیادہ بکنے والی (سٹاک کے ساتھ)' },
@@ -405,23 +327,34 @@ export const PosCounterScreen: React.FC = () => {
               </button>
             </div>
 
-            {/* Categories Horizontal Scroll Chips (Single Language) */}
-            <div className="flex items-center space-x-1.5 overflow-x-auto pb-0.5 scrollbar-thin">
-              {categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  onClick={() => setSelectedCategory(cat.id)}
-                  className={`px-3 py-1 rounded-md text-[11px] font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    language === 'ur' ? 'font-urdu font-semibold' : ''
-                  } ${
-                    selectedCategory === cat.id
-                      ? 'bg-emerald-800 text-white shadow-2xs'
-                      : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200'
-                  }`}
-                >
-                  {cat[language]}
-                </button>
-              ))}
+            {/* Categories Horizontal Scroll Chips + Manage Tags Button */}
+            <div className="flex items-center gap-1.5">
+              <div className="flex-1 flex items-center space-x-1.5 overflow-x-auto pb-0.5 scrollbar-thin">
+                {categories.map((cat) => (
+                  <button
+                    key={cat.id}
+                    onClick={() => setSelectedCategory(cat.id)}
+                    className={`px-3 py-1 rounded-md text-[11px] font-bold transition-all whitespace-nowrap cursor-pointer ${
+                      language === 'ur' ? 'font-urdu font-semibold' : ''
+                    } ${
+                      selectedCategory === cat.id
+                        ? 'bg-emerald-800 text-white shadow-2xs'
+                        : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200'
+                    }`}
+                  >
+                    {cat[language]}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsManageTagsOpen(true)}
+                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold cursor-pointer transition-colors"
+                title={language === 'ur' ? 'فلٹر ٹیگز شامل، ترمیم یا حذف کریں' : 'Add, edit or delete filter tags'}
+              >
+                <SlidersHorizontal className="w-3 h-3 text-emerald-700" />
+                <span>{language === 'ur' ? 'ٹیگز' : 'Tags'}</span>
+              </button>
             </div>
           </div>
 
@@ -544,6 +477,10 @@ export const PosCounterScreen: React.FC = () => {
       <WeightEntryModal />
       <ReceiptPrintModal />
       <CashDrawerOpeningModal />
+      <ManageFilterTagsModal
+        isOpen={isManageTagsOpen}
+        onClose={() => setIsManageTagsOpen(false)}
+      />
     </div>
   );
 };

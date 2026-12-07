@@ -54,10 +54,19 @@ import {
   saveDayClosingDoc,
   getOrCreateUserDoc,
   verifyUserSessionDoc,
-  clearMockDataIfPresent
+  clearMockDataIfPresent,
+  subscribeToFilterTags,
+  saveFilterTagsDoc
 } from '../service/firestoreService';
 import { getPakistanDateIso, getPakistanDateStr, parseDateStrToIso, formatIsoToHuman } from '../utils/dateUtils';
 import { getPackagingPreset } from '../utils/packaging';
+import {
+  DEFAULT_FILTER_TAGS,
+  getInitialFilterTags,
+  saveFilterTagsToStorage,
+  saveCustomCategory,
+  type FilterTag
+} from '../utils/categories';
 
 interface PosContextType {
   // Authentication & Logged In User
@@ -239,6 +248,14 @@ interface PosContextType {
   // Language Toggle (English / Urdu)
   language: 'en' | 'ur';
   setLanguage: (lang: 'en' | 'ur') => void;
+
+  // Custom Filter Tags (Inventory & POS)
+  filterTags: FilterTag[];
+  addFilterTag: (tag: { en: string; ur?: string; keywords?: string }) => void;
+  updateFilterTag: (id: string, updates: { en: string; ur?: string; keywords?: string }) => void;
+  deleteFilterTag: (id: string) => void;
+  moveFilterTag: (id: string, direction: 'up' | 'down') => void;
+  resetFilterTags: () => void;
 
   // Mobile Navigation Drawer
   isMobileSidebarOpen: boolean;
@@ -559,6 +576,72 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
 
+  // Customizable Filter Tags (Inventory + POS Counter)
+  const [filterTags, setFilterTags] = useState<FilterTag[]>(() => getInitialFilterTags());
+
+  const persistFilterTags = (next: FilterTag[]) => {
+    setFilterTags(next);
+    saveFilterTagsToStorage(next);
+    saveFilterTagsDoc(next).catch((err) => console.warn('Filter tags Firestore sync note:', err));
+  };
+
+  const addFilterTag = (tag: { en: string; ur?: string; keywords?: string }) => {
+    const en = tag.en.trim();
+    if (!en) return;
+    const ur = (tag.ur || en).trim();
+    const id = `tag-${Date.now()}`;
+    const nextTag: FilterTag = {
+      id,
+      en,
+      ur,
+      keywords: tag.keywords?.trim() || undefined
+    };
+
+    // Place new tag before 'Other' if present, otherwise at the end
+    const otherIdx = filterTags.findIndex((t) => t.id === 'Other');
+    const next =
+      otherIdx >= 0
+        ? [...filterTags.slice(0, otherIdx), nextTag, ...filterTags.slice(otherIdx)]
+        : [...filterTags, nextTag];
+
+    saveCustomCategory(en);
+    persistFilterTags(next);
+  };
+
+  const updateFilterTag = (id: string, updates: { en: string; ur?: string; keywords?: string }) => {
+    const next = filterTags.map((t) =>
+      t.id === id
+        ? {
+            ...t,
+            en: updates.en.trim() || t.en,
+            ur: updates.ur !== undefined ? (updates.ur.trim() || updates.en.trim()) : t.ur,
+            keywords: updates.keywords !== undefined ? (updates.keywords.trim() || undefined) : t.keywords
+          }
+        : t
+    );
+    persistFilterTags(next);
+  };
+
+  const deleteFilterTag = (id: string) => {
+    const next = filterTags.filter((t) => t.id !== id);
+    persistFilterTags(next);
+  };
+
+  const moveFilterTag = (id: string, direction: 'up' | 'down') => {
+    const idx = filterTags.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= filterTags.length) return;
+    const next = [...filterTags];
+    const [moved] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, moved);
+    persistFilterTags(next);
+  };
+
+  const resetFilterTags = () => {
+    persistFilterTags(DEFAULT_FILTER_TAGS);
+  };
+
   const loginWithProfile = (profile: TerminalUser) => {
     try {
       localStorage.setItem('ricecms_auth_active', 'true');
@@ -838,6 +921,13 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     });
 
+    const unsubTags = subscribeToFilterTags((remoteTags) => {
+      if (remoteTags && remoteTags.length > 0) {
+        setFilterTags(remoteTags);
+        saveFilterTagsToStorage(remoteTags);
+      }
+    });
+
     return () => {
       unsubAuth();
       unsubInv();
@@ -848,6 +938,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubSupps();
       unsubSuppTxs();
       unsubDrawer();
+      unsubTags();
     };
   }, []);
 
@@ -2315,6 +2406,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteSupplierTransaction,
         language,
         setLanguage,
+        filterTags,
+        addFilterTag,
+        updateFilterTag,
+        deleteFilterTag,
+        moveFilterTag,
+        resetFilterTags,
         isMobileSidebarOpen,
         setIsMobileSidebarOpen
       }}

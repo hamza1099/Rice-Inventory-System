@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { usePos } from '../context/PosContext';
 import { StatCard } from '../components/common/StatCard';
 import { InventoryTable } from '../components/inventory/InventoryTable';
 import { StockInwardModal } from '../components/inventory/StockInwardModal';
 import { EditVarietyModal } from '../components/inventory/EditVarietyModal';
 import { AddVarietyModal } from '../components/inventory/AddVarietyModal';
+import { ManageFilterTagsModal } from '../components/common/ManageFilterTagsModal';
+import { matchesFilterTag } from '../utils/categories';
 import type { InventoryItem } from '../types';
 import {
   Boxes,
@@ -13,15 +15,27 @@ import {
   Plus,
   FileText,
   Search,
-  PlusCircle
+  PlusCircle,
+  SlidersHorizontal
 } from 'lucide-react';
 
 export const StockInventoryScreen: React.FC = () => {
-  const { inventory, setIsMandiChitOpen, deleteInventoryItem, language, isInventoryLoading } = usePos();
+  const { inventory, filterTags, setIsMandiChitOpen, deleteInventoryItem, language, isInventoryLoading } = usePos();
   const [selectedFilter, setSelectedFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [isManageTagsOpen, setIsManageTagsOpen] = useState<boolean>(false);
 
   const isInitialLoading = isInventoryLoading && inventory.length === 0;
+
+  useEffect(() => {
+    if (
+      selectedFilter !== 'All' &&
+      selectedFilter !== 'LowStock' &&
+      !filterTags.some((t) => t.id === selectedFilter)
+    ) {
+      setSelectedFilter('All');
+    }
+  }, [filterTags, selectedFilter]);
 
   // Modals state
   const [inwardItem, setInwardItem] = useState<InventoryItem | null>(null);
@@ -51,16 +65,10 @@ export const StockInventoryScreen: React.FC = () => {
         ? `سب اشیاء [${isInitialLoading ? '•••' : inventory.length}]`
         : `All Items [${isInitialLoading ? '•••' : inventory.length}]`
     },
-    { id: 'Rice', label: isUr ? 'چاول' : 'Rice' },
-    { id: 'Pulses', label: isUr ? 'دالیں' : 'Pulses / Daal' },
-    { id: 'Spices', label: isUr ? 'کھلا مصالحہ' : 'Spices' },
-    { id: 'DryFruit', label: isUr ? 'خشک میوہ جات' : 'Dry Fruit' },
-    { id: 'Shan', label: isUr ? 'شان' : 'Shan' },
-    { id: 'National', label: isUr ? 'نیشنل' : 'National' },
-    { id: 'Oil', label: isUr ? 'تیل و گھی' : 'Oil & Ghee' },
-    { id: 'Atta', label: isUr ? 'آٹا' : 'Atta' },
-    { id: 'Sugar', label: isUr ? 'چینی' : 'Sugar' },
-    { id: 'Other', label: isUr ? 'دیگر' : 'Other' },
+    ...filterTags.map((t) => ({
+      id: t.id,
+      label: isUr ? (t.ur || t.en) : t.en
+    })),
     {
       id: 'LowStock',
       label: isUr
@@ -68,6 +76,8 @@ export const StockInventoryScreen: React.FC = () => {
         : `Low Stock Only [${isInitialLoading ? '•••' : lowStockCount}]`
     }
   ];
+
+  const activeFilterTag = filterTags.find((t) => t.id === selectedFilter);
 
   const filteredInventory = inventory.filter((item) => {
     const matchesSearch =
@@ -77,85 +87,18 @@ export const StockInventoryScreen: React.FC = () => {
       item.category.toLowerCase().includes(searchQuery.toLowerCase());
 
     let matchesFilter = true;
-    if (selectedFilter === 'Rice') {
-      matchesFilter = item.category.includes('Rice') || item.category.includes('چاول') || item.category.includes('Basmati') || item.category.includes('Long Grain') || item.category.includes('Sella') || item.category.includes('Broken');
-    } else if (selectedFilter === 'Pulses') {
-      matchesFilter = item.category.includes('Pulses') || item.category.includes('Daal') || item.category.includes('دال');
-    } else if (selectedFilter === 'Spices') {
-      matchesFilter = item.category.includes('Spices') || item.category.includes('مصالحہ');
-    } else if (selectedFilter === 'DryFruit') {
-      matchesFilter =
-        item.category.toLowerCase().includes('dry') ||
-        item.category.toLowerCase().includes('fruit') ||
-        item.category.includes('میوہ') ||
-        item.category.includes('بادام') ||
-        item.varietyName.toLowerCase().includes('dry fruit') ||
-        item.varietyName.toLowerCase().includes('badam') ||
-        item.varietyName.toLowerCase().includes('almond') ||
-        item.varietyName.toLowerCase().includes('pista') ||
-        item.varietyName.toLowerCase().includes('kaju') ||
-        item.varietyName.toLowerCase().includes('cashew') ||
-        item.varietyName.toLowerCase().includes('kishmish') ||
-        item.varietyName.toLowerCase().includes('akhrot') ||
-        item.varietyName.toLowerCase().includes('walnut') ||
-        item.varietyName.toLowerCase().includes('anjeer') ||
-        item.varietyName.toLowerCase().includes('khajoor') ||
-        Boolean(item.urduName && (
-          item.urduName.includes('بادام') ||
-          item.urduName.includes('پستہ') ||
-          item.urduName.includes('کاجو') ||
-          item.urduName.includes('اخروٹ') ||
-          item.urduName.includes('کشمش') ||
-          item.urduName.includes('انجیر') ||
-          item.urduName.includes('کھجور') ||
-          item.urduName.includes('میوہ')
-        ));
-    } else if (selectedFilter === 'Shan') {
-      matchesFilter =
-        item.category.includes('Shan') ||
-        item.varietyName.toLowerCase().includes('shan') ||
-        (item.urduName && item.urduName.includes('شان'));
-    } else if (selectedFilter === 'National') {
-      matchesFilter =
-        item.category.includes('National') ||
-        item.varietyName.toLowerCase().includes('national') ||
-        (item.urduName && item.urduName.includes('نیشنل'));
-    } else if (selectedFilter === 'Oil') {
-      matchesFilter = item.category.includes('Oil') || item.category.includes('Ghee') || item.category.includes('تیل') || item.category.includes('گھی');
-    } else if (selectedFilter === 'Atta') {
-      matchesFilter =
-        item.category.includes('Atta') ||
-        item.category.includes('آٹا') ||
-        item.varietyName.toLowerCase().includes('atta') ||
-        item.varietyName.toLowerCase().includes('flour') ||
-        (item.urduName && item.urduName.includes('آٹا'));
-    } else if (selectedFilter === 'Sugar') {
-      matchesFilter =
-        item.category.includes('Sugar') ||
-        item.category.includes('چینی') ||
-        item.varietyName.toLowerCase().includes('sugar') ||
-        item.varietyName.toLowerCase().includes('cheeni') ||
-        item.varietyName.toLowerCase().includes('shakar') ||
-        (item.urduName && (item.urduName.includes('چینی') || item.urduName.includes('شکر')));
-    } else if (selectedFilter === 'Other') {
-      matchesFilter =
-        item.category.includes('Other') ||
-        item.category.includes('دیگر') ||
-        (!item.category.includes('Rice') &&
-          !item.category.includes('چاول') &&
-          !item.category.includes('Pulses') &&
-          !item.category.includes('Daal') &&
-          !item.category.includes('Spices') &&
-          !item.category.includes('Shan') &&
-          !item.category.includes('National') &&
-          !item.category.includes('Oil') &&
-          !item.category.includes('Ghee') &&
-          !item.category.includes('Atta') &&
-          !item.category.includes('Sugar') &&
-          !item.category.includes('Dry') &&
-          !item.category.includes('میوہ'));
-    } else if (selectedFilter === 'LowStock') {
+    if (selectedFilter === 'LowStock') {
       matchesFilter = isItemLowStock(item);
+    } else if (selectedFilter !== 'All' && activeFilterTag) {
+      matchesFilter = matchesFilterTag(
+        activeFilterTag,
+        {
+          category: item.category,
+          name: item.varietyName,
+          urduName: item.urduName
+        },
+        filterTags
+      );
     }
 
     return matchesSearch && matchesFilter;
@@ -255,21 +198,32 @@ export const StockInventoryScreen: React.FC = () => {
           <Search className="w-4 h-4 text-emerald-700 absolute left-3 top-2.5 pointer-events-none group-focus-within:text-emerald-800 group-focus-within:scale-110 transition-all" />
         </div>
 
-        {/* Filter Chips */}
-        <div className="flex items-center space-x-1 overflow-x-auto pb-0.5">
-          {filterChips.map((chip) => (
-            <button
-              key={chip.id}
-              onClick={() => setSelectedFilter(chip.id)}
-              className={`px-3 py-1 rounded-md text-[11px] font-bold transition-all whitespace-nowrap cursor-pointer ${
-                selectedFilter === chip.id
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200'
-              }`}
-            >
-              {chip.label}
-            </button>
-          ))}
+        {/* Filter Chips + Manage Tags Button */}
+        <div className="flex items-center gap-1.5">
+          <div className="flex-1 flex items-center space-x-1 overflow-x-auto pb-0.5">
+            {filterChips.map((chip) => (
+              <button
+                key={chip.id}
+                onClick={() => setSelectedFilter(chip.id)}
+                className={`px-3 py-1 rounded-md text-[11px] font-bold transition-all whitespace-nowrap cursor-pointer ${
+                  selectedFilter === chip.id
+                    ? 'bg-emerald-800 text-white shadow-xs'
+                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsManageTagsOpen(true)}
+            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold cursor-pointer transition-colors"
+            title={isUr ? 'فلٹر ٹیگز شامل، ترمیم یا حذف کریں' : 'Add, edit or delete filter tags'}
+          >
+            <SlidersHorizontal className="w-3 h-3 text-emerald-700" />
+            <span>{isUr ? 'ٹیگز' : 'Manage Tags'}</span>
+          </button>
         </div>
       </div>
 
@@ -304,6 +258,10 @@ export const StockInventoryScreen: React.FC = () => {
       <AddVarietyModal
         isOpen={isAddVarietyOpen}
         onClose={() => setIsAddVarietyOpen(false)}
+      />
+      <ManageFilterTagsModal
+        isOpen={isManageTagsOpen}
+        onClose={() => setIsManageTagsOpen(false)}
       />
     </div>
   );

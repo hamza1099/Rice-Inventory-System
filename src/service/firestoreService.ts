@@ -24,6 +24,7 @@ import type {
   SupplierTransaction
 } from '../types';
 import type { TerminalUser } from '../components/users/AddUserModal';
+import type { FilterTag } from '../utils/categories';
 // Collection references
 const INVENTORY_COLLECTION = 'inventory';
 const PRODUCTS_COLLECTION = 'products';
@@ -35,6 +36,7 @@ const SUPPLIER_TRANSACTIONS_COLLECTION = 'supplier_transactions';
 const USERS_COLLECTION = 'users';
 const CASH_DRAWER_COLLECTION = 'cash_drawer';
 const DAY_CLOSINGS_COLLECTION = 'day_closings';
+const APP_SETTINGS_COLLECTION = 'app_settings';
 
 // =========================================================================
 // 1. INVENTORY & PRODUCTS CRUD + REAL-TIME LISTENERS
@@ -1091,6 +1093,31 @@ export const saveDayClosingDoc = async (closingData: any): Promise<void> => {
 
   // Mark drawer as closed
   await closeCashDrawerDoc();
+};
+
+export const subscribeToFilterTags = (callback: (tags: FilterTag[] | null) => void) => {
+  const docRef = doc(db, APP_SETTINGS_COLLECTION, 'filter_tags');
+  return onSnapshot(
+    docRef,
+    (snap) => {
+      if (snap.exists() && Array.isArray(snap.data()?.tags)) {
+        callback(snap.data().tags as FilterTag[]);
+      } else {
+        callback(null);
+      }
+    },
+    (err) => {
+      console.warn('Error in subscribeToFilterTags:', err);
+    }
+  );
+};
+
+export const saveFilterTagsDoc = async (tags: FilterTag[]): Promise<void> => {
+  const docRef = doc(db, APP_SETTINGS_COLLECTION, 'filter_tags');
+  await setDoc(docRef, {
+    tags,
+    updatedAt: new Date().toISOString()
+  });
 };
 
 // =========================================================================
